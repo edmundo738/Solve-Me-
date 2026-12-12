@@ -1,0 +1,8 @@
+{
+  "name": "Moldes — Plataforma Puzzle Geométrica",
+  "description": "Jogo de plataforma e quebra-cabeças em 3D com formas geométricas de plasticina expressivas, troca de perspectiva, escalada em paredes e câmara de testes de 1 km².",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

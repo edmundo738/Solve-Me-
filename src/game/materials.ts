@@ -1,0 +1,278 @@
+import * as THREE from 'three/webgpu';
+import {
+  color as tslColor,
+  float,
+  normalWorld,
+  positionWorld,
+  cameraPosition,
+  step,
+  Fn,
+} from 'three/tsl';
+
+export interface ProceduralTextureSet {
+  floorGridTex: THREE.CanvasTexture;
+  clayBumpTex: THREE.CanvasTexture;
+  contactShadowTex: THREE.CanvasTexture;
+  climbStripeTex: THREE.CanvasTexture;
+  toonGradientTex: THREE.DataTexture;
+  samakakaTrimTex: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+/**
+ * Creates a crisp 3-band Anime / Cel-Shading gradient ramp (NearestFilter)
+ * for MeshToonNodeMaterial.
+ */
+function createAnimeToonGradient(): THREE.DataTexture {
+  const data = new Uint8Array([
+    105, 105, 105, 255, // Deep warm shadow band
+    190, 190, 190, 255, // Mid cel-tone band
+    255, 255, 255, 255, // Lit highlight band
+  ]);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Helper to build a WebGPU/TSL Anime Toon Material with subtle Fresnel rim lighting
+ * for crisp cel-shaded silhouettes.
+ */
+export function createAnimeToonMaterial(opts: {
+  color: number;
+  gradientMap: THREE.DataTexture;
+  map?: THREE.Texture;
+  rimColor?: number;
+  rimStrength?: number;
+  emissive?: number;
+  emissiveIntensity?: number;
+  transparent?: boolean;
+  opacity?: number;
+  side?: THREE.Side;
+}): THREE.MeshToonNodeMaterial {
+  const mat = new THREE.MeshToonNodeMaterial({
+    color: opts.color,
+    gradientMap: opts.gradientMap,
+    map: opts.map ?? null,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1.0,
+    side: opts.side ?? THREE.FrontSide,
+  });
+
+  const rimHex = opts.rimColor ?? 0xffe4b5;
+  const rimAmt = opts.rimStrength ?? 0.24;
+  const baseEmissive = opts.emissive ?? 0x000000;
+  const baseEmissiveStrength = opts.emissiveIntensity ?? 0.0;
+
+  // TSL Anime Fresnel Rim + optional base emissive
+  mat.emissiveNode = Fn(() => {
+    const viewDir = cameraPosition.sub(positionWorld).normalize();
+    const nDotV = normalWorld.dot(viewDir).saturate();
+    const fresnel = float(1.0).sub(nDotV).pow(3.2);
+    const rim = step(0.32, fresnel).mul(rimAmt);
+    const rimContrib = tslColor(rimHex).mul(rim);
+    const baseContrib = tslColor(baseEmissive).mul(baseEmissiveStrength);
+    return rimContrib.add(baseContrib);
+  })();
+
+  return mat;
+}
+
+/**
+ * Inverted-hull dark ink outline mesh helper for authentic anime/cel style.
+ */
+export function addAnimeOutline(
+  mesh: THREE.Mesh,
+  thickness = 1.055,
+  inkColor = 0x221b17
+): THREE.Mesh {
+  const outlineMat = new THREE.MeshBasicNodeMaterial({
+    color: inkColor,
+    side: THREE.BackSide,
+  });
+  const outline = new THREE.Mesh(mesh.geometry, outlineMat);
+  outline.scale.setScalar(thickness);
+  outline.castShadow = false;
+  outline.receiveShadow = false;
+  mesh.add(outline);
+  return outline;
+}
+
+export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
+  const toonGradientTex = createAnimeToonGradient();
+
+  // 1. 1 km² Sunlit Angolan Sandstone & Terracotta Courtyard Tile (10m x 10m repeating tile)
+  const floorCanvas = document.createElement('canvas');
+  floorCanvas.width = 512;
+  floorCanvas.height = 512;
+  const fCtx = floorCanvas.getContext('2d')!;
+  fCtx.fillStyle = '#EEDEC5';
+  fCtx.fillRect(0, 0, 512, 512);
+
+  // Subtle sun-baked clay grain
+  for (let i = 0; i < 1600; i++) {
+    const x = (i * 73) % 512;
+    const y = (i * 137) % 512;
+    fCtx.fillStyle = i % 2 === 0 ? 'rgba(182, 114, 72, 0.11)' : 'rgba(255, 249, 238, 0.22)';
+    fCtx.fillRect(x, y, 3, 2);
+  }
+
+  // 1m sub-grid lines
+  fCtx.strokeStyle = 'rgba(138, 96, 66, 0.18)';
+  fCtx.lineWidth = 1.5;
+  const step = 512 / 10;
+  for (let i = 1; i < 10; i++) {
+    const p = Math.round(i * step) + 0.5;
+    fCtx.beginPath();
+    fCtx.moveTo(p, 0);
+    fCtx.lineTo(p, 512);
+    fCtx.stroke();
+    fCtx.beginPath();
+    fCtx.moveTo(0, p);
+    fCtx.lineTo(512, p);
+    fCtx.stroke();
+  }
+
+  // 10m major Samakaka-inspired geometric corner diamond motifs + warm ochre border
+  fCtx.strokeStyle = 'rgba(166, 78, 46, 0.38)';
+  fCtx.lineWidth = 5;
+  fCtx.strokeRect(0, 0, 512, 512);
+
+  // Small geometric diamond at center of each 10m tile
+  fCtx.strokeStyle = 'rgba(198, 128, 42, 0.34)';
+  fCtx.lineWidth = 3;
+  fCtx.beginPath();
+  fCtx.moveTo(256, 224);
+  fCtx.lineTo(288, 256);
+  fCtx.lineTo(256, 288);
+  fCtx.lineTo(224, 256);
+  fCtx.closePath();
+  fCtx.stroke();
+
+  const floorGridTex = new THREE.CanvasTexture(floorCanvas);
+  floorGridTex.colorSpace = THREE.SRGBColorSpace;
+  floorGridTex.wrapS = THREE.RepeatWrapping;
+  floorGridTex.wrapT = THREE.RepeatWrapping;
+  floorGridTex.repeat.set(100, 100); // 100 x 10m = 1000m (1 km²)
+  floorGridTex.anisotropy = maxAnisotropy;
+
+  // 2. Tactile Clay Surface Texture
+  const clayCanvas = document.createElement('canvas');
+  clayCanvas.width = 256;
+  clayCanvas.height = 256;
+  const cCtx = clayCanvas.getContext('2d')!;
+  cCtx.fillStyle = '#808080';
+  cCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 2) {
+    const wave = Math.sin(y * 0.18) * 14 + 128;
+    cCtx.fillStyle = `rgb(${wave},${wave},${wave})`;
+    cCtx.fillRect(0, y, 256, 2);
+  }
+  const clayBumpTex = new THREE.CanvasTexture(clayCanvas);
+  clayBumpTex.wrapS = THREE.RepeatWrapping;
+  clayBumpTex.wrapT = THREE.RepeatWrapping;
+
+  // 3. Soft Ground Contact Shadow
+  const shadowCanvas = document.createElement('canvas');
+  shadowCanvas.width = 128;
+  shadowCanvas.height = 128;
+  const sCtx = shadowCanvas.getContext('2d')!;
+  const grad = sCtx.createRadialGradient(64, 64, 10, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(38, 24, 16, 0.56)');
+  grad.addColorStop(0.55, 'rgba(38, 24, 16, 0.24)');
+  grad.addColorStop(1, 'rgba(38, 24, 16, 0.0)');
+  sCtx.fillStyle = grad;
+  sCtx.fillRect(0, 0, 128, 128);
+  const contactShadowTex = new THREE.CanvasTexture(shadowCanvas);
+
+  // 4. Angolan Samakaka Wall-Climb Chevron Texture (Teal, Terracotta & Ivory)
+  const climbCanvas = document.createElement('canvas');
+  climbCanvas.width = 256;
+  climbCanvas.height = 256;
+  const clCtx = climbCanvas.getContext('2d')!;
+  clCtx.fillStyle = '#2F7A6D';
+  clCtx.fillRect(0, 0, 256, 256);
+
+  // Crisp Samakaka triangle & chevron bands
+  for (let y = -32; y < 288; y += 64) {
+    clCtx.strokeStyle = '#F3E7D3';
+    clCtx.lineWidth = 10;
+    clCtx.beginPath();
+    clCtx.moveTo(0, y + 32);
+    clCtx.lineTo(128, y);
+    clCtx.lineTo(256, y + 32);
+    clCtx.stroke();
+
+    clCtx.strokeStyle = '#D98A2B';
+    clCtx.lineWidth = 6;
+    clCtx.beginPath();
+    clCtx.moveTo(0, y + 48);
+    clCtx.lineTo(128, y + 16);
+    clCtx.lineTo(256, y + 48);
+    clCtx.stroke();
+
+    // Small diamond accent
+    clCtx.fillStyle = '#C84B31';
+    clCtx.beginPath();
+    clCtx.moveTo(128, y + 26);
+    clCtx.lineTo(142, y + 40);
+    clCtx.lineTo(128, y + 54);
+    clCtx.lineTo(114, y + 40);
+    clCtx.closePath();
+    clCtx.fill();
+  }
+  const climbStripeTex = new THREE.CanvasTexture(climbCanvas);
+  climbStripeTex.colorSpace = THREE.SRGBColorSpace;
+  climbStripeTex.wrapS = THREE.RepeatWrapping;
+  climbStripeTex.wrapT = THREE.RepeatWrapping;
+  climbStripeTex.repeat.set(1, 2);
+  climbStripeTex.anisotropy = maxAnisotropy;
+
+  // 5. Samakaka Architectural Border Trim Texture (Black/Terracotta/Ochre/Ivory)
+  const trimCanvas = document.createElement('canvas');
+  trimCanvas.width = 256;
+  trimCanvas.height = 128;
+  const tCtx = trimCanvas.getContext('2d')!;
+  tCtx.fillStyle = '#241E1A';
+  tCtx.fillRect(0, 0, 256, 128);
+  tCtx.fillStyle = '#C84B31';
+  tCtx.fillRect(0, 16, 256, 22);
+  tCtx.fillStyle = '#E5A93C';
+  tCtx.fillRect(0, 90, 256, 22);
+  // Repeating ivory triangles
+  tCtx.fillStyle = '#F5EBDC';
+  for (let x = 0; x < 256; x += 32) {
+    tCtx.beginPath();
+    tCtx.moveTo(x, 84);
+    tCtx.lineTo(x + 16, 44);
+    tCtx.lineTo(x + 32, 84);
+    tCtx.closePath();
+    tCtx.fill();
+  }
+  const samakakaTrimTex = new THREE.CanvasTexture(trimCanvas);
+  samakakaTrimTex.colorSpace = THREE.SRGBColorSpace;
+  samakakaTrimTex.wrapS = THREE.RepeatWrapping;
+  samakakaTrimTex.wrapT = THREE.ClampToEdgeWrapping;
+  samakakaTrimTex.repeat.set(2, 1);
+  samakakaTrimTex.anisotropy = maxAnisotropy;
+
+  return {
+    floorGridTex,
+    clayBumpTex,
+    contactShadowTex,
+    climbStripeTex,
+    toonGradientTex,
+    samakakaTrimTex,
+    dispose: () => {
+      floorGridTex.dispose();
+      clayBumpTex.dispose();
+      contactShadowTex.dispose();
+      climbStripeTex.dispose();
+      toonGradientTex.dispose();
+      samakakaTrimTex.dispose();
+    },
+  };
+}
