@@ -41,6 +41,7 @@ interface DevMenuProps {
   open: boolean;
   engine: GameEngine | null;
   onToggle: () => void;
+  onOpenDevBuilder?: () => void;
 }
 
 const ROOMS_LIST: { id: RoomId; label: string }[] = [
@@ -109,7 +110,7 @@ function Toggle(props: { label: string; active: boolean; onChange: (v: boolean) 
   );
 }
 
-export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle }) => {
+export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle, onOpenDevBuilder }) => {
   const [tab, setTab] = useState<Tab>('Player');
   const [info, setInfo] = useState<DebugInfo | null>(null);
   const [pois, setPois] = useState<Poi[]>([]);
@@ -241,6 +242,16 @@ export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle }) => {
                 </button>
               ))}
             </div>
+
+            {onOpenDevBuilder && (
+              <button
+                type="button"
+                onClick={onOpenDevBuilder}
+                className="w-full rounded-xl border border-[#1E1610] bg-[#2F7A6D] px-3 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95 active:scale-95"
+              >
+                Construtor Dev · Laboratório S1–S2
+              </button>
+            )}
 
             <p className={sectionTitle}>Pontos de interesse (teleport)</p>
             <div className="max-h-40 space-y-1 overflow-y-auto pr-1">

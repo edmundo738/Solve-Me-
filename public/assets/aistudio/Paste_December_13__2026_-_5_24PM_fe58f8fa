@@ -1,0 +1,1603 @@
+Agora entendi melhor o que faltava: **o Solve-Me já tem uma personalidade mecânica e visual. O próximo prompt tem de protegê-la e fazê-la evoluir, não substituí-la por um conceito de plataforma genérico.**
+
+Analisei a versão atual de `main`, incluindo o último commit de 13 de dezembro de 2026 (`9b3324f`). Há elementos muito mais específicos no projeto do que o meu primeiro prompt aproveitou.
+
+## **O que já existe e deve orientar o futuro**
+
+[Cute smiling orange sphere illustration | Free Photo Illustration - rawpixel](https://images.openai.com/static-rsc-4/T36Q7ayDHosvPJLWc8d3RLclfLmRO5DGrQlke6KojABNAScI2f_PyNXWxWAJw1lKYlpuse0ylGv3ef-Ixh3Mowkk2Ew78FiY-fhpIjEzFglmTv7zU0lB4D7bHcGGnYqxBGkFGF9O8c05eq26lBue0Ycd6OZ8w-a-eZ-Tcoh2GDg?purpose=inline)
+
+**Uma personagem, quatro formas**
+
+Esfera, cubo, triângulo e estrela. Não são quatro personagens independentes: são quatro configurações físicas da mesma personagem, com rosto, expressões e capacidades próprias.
+
+[Sky Bounce Quest - Rhythm Platformer by Jabali AI](https://images.openai.com/static-rsc-4/lUXgs6CIIqopsCgCTFoB0gvCdUPZeclCv9i5IP0lpjM2WbkJTRnBSyrhbCGenUDah2wP8H3bACqlVE_saQc8XoQOnCEDer33fE2SpjON6G-QGppur8P_jjVmkIC5a0aOGdOl3pOJrbpa2GKSV7ocjKDd4SK14-V61vT0Gni2oJo?purpose=inline)
+
+**A Esfera**
+
+Já tem rolamento com pivô central, aceleração e um impulso frontal. É o ponto natural para desenvolver a filosofia de movimento de Bounce e as futuras experiências de velocidade.
+
+[PNG Cute orange cube character | Free PNG  - rawpixel](https://images.openai.com/static-rsc-4/ZlALIeoSNIKUAWq4f59tDJmjxwHxN2ITW0SV6uc1g4L9CLths95EFBQwWx873gAOK0oKVHTSCCPpHnp3dVRCn-9usXV9llaAXxyy1RwUDIGvjg2XmnuADDux2JiGEuiBq826Oi4qZWkjR2ZTIO6Bm1bE4iJyMzaykKbkaUOTGjE?purpose=inline)
+
+**O Cubo**
+
+Já tem impacto, pisão e interação com placas de peso. É a base para massa, pressão, objetos empurráveis e mecanismos físicos mais elaborados.
+
+[Making of Triangle Run – distractionware](https://images.openai.com/static-rsc-4/tC3MxWdxHyhvGWkAopD_0cT4qQkVfQqh90-qPdZAKVeXoBr7nlOIgtXfet0rr_4zQ79NVJ09tAwQwppNe9mBGDSQ_wfPTum_lA-T1Ej9ubXFjULWg48joHeG1Pb1EC-r_569s53U-rLNbXY0Zh_fN1j_HL_RsvfPCORM9_JOSVw?purpose=inline)
+
+**O Triângulo**
+
+Já tem escalada de paredes e salto a partir da parede. Isso deve evoluir para um sistema de aderência e interação com superfícies, não desaparecer numa mecânica genérica de salto.
+
+[星星的眼睛圖片PNG去背圖 | 矢量圖案素材 | 免费下载 | Pngtree](https://images.openai.com/static-rsc-4/jEFxan5ROBOIYi_PNJ9tT-6myv_2Gif614WvL0HoO_OR0mBWgZpaiaCmtKej6Okb7bb9YKWU4CVDBOPbtGgve6PZEFSlnGdI4Rh4dkWtJZFpS44VqOolkZptOfXITSrj4EFqRdg2V2hnPLQ8l--pcaAh-FKIl9v7R5mfCB9dI8U?purpose=inline)
+
+**A Estrela**
+
+Já tem salto duplo, planeio e pulso de ressonância. É uma base para movimento aéreo e manipulação de mecanismos à distância.
+
+Mas há uma mecânica que considero especialmente importante: o **encaixe da forma**. O código já possui uma sequência própria de reconhecimento, alinhamento, flutuação, inserção, encaixe, ativação e saída. Isto tem potencial para se tornar uma das assinaturas do jogo. Não pode ser reduzido a carregar num botão para abrir uma porta.
+
+Também identifiquei quatro espaços jogáveis: a sala vazia de testes, a câmara de 1 km², a torre de ascensão e a câmara secreta. Há inimigos com patrulha, perseguição e retorno, um sistema de cópia de formas, uma porta secreta e um menu de desenvolvimento com ferramentas úteis de inspeção.
+
+Visualmente, o projeto já utiliza `MeshToonNodeMaterial`, shaders TSL, uma rampa de três bandas, Fresnel e contornos invertidos. A personagem tem aparência de plasticina, rostos expressivos e efeitos inspirados em anime. A identidade cromática já aponta para terracota, ocre, marfim, verde-azulado e índigo, com motivos geométricos inspirados na Samakaka e referências à paisagem angolana.
+
+**Portanto, não quero que o Arena substitua isto por um jogo genérico com uma esfera, alguns puzzles e shaders novos. Quero que transforme estas ideias numa linguagem de jogo completa.**
+
+## **O que encontrei de importante na implementação**
+
+A análise também mostrou a diferença entre a visão que já está representada e aquilo que ainda é apenas uma intenção:
+
+| Sistema             | Estado atual do projeto                               | Direção necessária                                       |
+| ------------------- | ----------------------------------------------------- | -------------------------------------------------------- |
+| Personagem e formas | Quatro formas e propriedades distintas                | Transformações com física e comportamento mais profundos |
+| Movimento           | Aceleração, salto, rolamento, planeio e escalada      | Momentum, rampas, curvas, velocidade e controlo aéreo    |
+| Física              | Controlador próprio com colisões AABB                 | Simulação mais robusta de corpos, superfícies e forças   |
+| Encaixes            | Sequência cinematográfica já implementada             | Torná-la uma mecânica central e expansível               |
+| Inimigos            | Quatro tipos, com estados de comportamento            | Maior participação física e mecânica nos níveis          |
+| Níveis              | Quatro salas de teste e protótipo                     | Percursos de velocidade, puzzles e exploração 3D         |
+| Visual              | WebGPU, TSL, toon shading e modelos procedurais       | Desenvolver a identidade existente, não substituí-la     |
+| Ferramentas         | Menu DEV com teletransporte, física ajustável e debug | Torná-lo uma ferramenta de produção e validação          |
+
+Há uma distinção técnica importante: atualmente, o `GameEngine.ts` concentra quase toda a simulação. A colisão acontece através de caixas AABB e resolução sequencial nos eixos X, Z e Y. Os blocos empurráveis recebem deslocamentos definidos pelo código, não forças físicas completas. A propriedade `mass` das formas existe, mas ainda não participa verdadeiramente na simulação.
+
+Isto é precisamente onde Bounce deve influenciar a evolução: não basta fazer uma esfera rolar. É preciso que a inclinação, o atrito, a velocidade, os impulsos e as superfícies produzam uma experiência de movimento interessante.
+
+Não encontrei scripts de testes ou uma suite dedicada no repositório. Também não consegui executar o jogo nesta sessão; esta análise é do código, dos dados dos níveis e dos assets visuais existentes. Por isso, o novo pedido exige que o Arena faça primeiro uma verificação real do funcionamento antes de declarar qualquer sistema aprovado.
+
+## **Novo master prompt — evolução do Solve-Me**
+
+Esta versão já não pede para criar um jogo de plataforma do zero. Define a identidade do projeto, as suas referências, os sistemas que já existem, as lacunas técnicas e aquilo que o desenvolvimento deve produzir.
+
+# SOLVE-ME — MASTER DEVELOPMENT DIRECTIVE
+
+## Physics-Driven 3D Platform Adventure | Project Evolution, Gameplay Identity, Physics Architecture & Level Production
+
+# 0. CONTEXTO E MISSÃO
+
+**Projeto:** Solve-Me-
+
+**Repositório:** [https://github.com/edmundo738/Solve-Me-](https://github.com/edmundo738/Solve-Me-)
+
+**Branch de referência:** `main`
+
+**Base de código inspecionada:** commit `9b3324f1bd1a9cedc493239b02dedb0aa29c8d91`, de 13 de dezembro de 2026.
+
+Esta missão não consiste em começar um jogo novo.
+
+O projeto já possui uma personagem, quatro formas, sistemas de movimento, transformações, inimigos, puzzles, encaixes geométricos, salas, shaders, modelos procedurais, efeitos, áudio e ferramentas de desenvolvimento.
+
+O trabalho consiste em compreender profundamente essa base, preservar a sua identidade e evoluí-la até se tornar um jogo de plataforma e aventura 3D ambicioso, com física expressiva, puzzles sistémicos, exploração, velocidade e níveis verdadeiramente divertidos.
+
+**Não criar uma demonstração paralela. Não abandonar o projeto atual. Não substituir a identidade existente por um template genérico de platformer.**
+
+O repositório é a fonte de verdade.
+
+O objetivo é transformar aquilo que já começou a ser construído num jogo com potencial para uma experiência de grande escala e qualidade de produção elevada.
+
+---
+
+# 1. VISÃO CENTRAL DO JOGO
+
+O Solve-Me deve combinar três filosofias de jogo, com uma hierarquia clara:
+
+### Referência mecânica principal — BOUNCE
+
+Estudar e reinterpretar a filosofia dos diferentes jogos Bounce:
+
+- Bounce (2001).
+- Bounce Back (2004).
+- Bounce Tales (2008).
+- Bounce Boing Voyage.
+- Bounce Evolution.
+
+A referência mais importante é a integração entre física, movimento, obstáculos, transformações, exploração e puzzles.
+
+O que torna Bounce especial não é simplesmente a personagem esférica.
+
+É o facto de o movimento, as propriedades dos elementos, os obstáculos e a progressão criarem uma experiência em que o jogador está constantemente a interagir com as regras do ambiente.
+
+Estudar especialmente:
+
+- Rolamento e aceleração.
+- Saltos e diferentes intensidades de quicada.
+- Momentum.
+- Controlo no ar.
+- Anéis e elementos especiais.
+- Blocos com propriedades físicas.
+- Alterações gravitacionais.
+- Obstáculos mecânicos.
+- Transformações.
+- Inimigos.
+- Puzzles ambientais.
+- Interação entre diferentes propriedades físicas.
+- Progressão que ensina novas possibilidades ao jogador.
+
+Reinterpretar estes princípios através da identidade geométrica e das quatro formas já existentes no Solve-Me.
+
+Não reproduzir personagens, mapas, interfaces, assets ou sequências dos jogos de referência.
+
+### Referência de velocidade — SONIC
+
+Utilizar a filosofia de Sonic para desenvolver uma segunda grande dimensão do jogo:
+
+**Momentum, velocidade e domínio dos percursos.**
+
+Criar níveis com estradas, ruas, circuitos, curvas, rampas, descidas, subidas, túneis, plataformas de aceleração e percursos alternativos.
+
+O jogador deve conseguir ganhar velocidade através da geometria do mundo e da utilização correta da física.
+
+A velocidade não deve ser apenas um multiplicador da velocidade normal da personagem.
+
+Deve resultar da interação entre:
+
+- Inclinação.
+- Gravidade.
+- Rolamento.
+- Fricção.
+- Curvas.
+- Impulso.
+- Saltos.
+- Colisões.
+- Superfícies especiais.
+- Capacidade de conservar energia e momentum.
+
+### Referência de plataforma e exploração — SUPER MARIO 64
+
+Utilizar a filosofia de Super Mario 64 para desenvolver a dimensão tridimensional do jogo.
+
+Estudar:
+
+- Liberdade espacial.
+- Precisão de movimento.
+- Exploração vertical.
+- Saltos.
+- Plataformas.
+- Câmaras.
+- Segredos.
+- Áreas opcionais.
+- Missões e objetivos.
+- Percursos alternativos.
+- Espaços que convidam à descoberta.
+
+Não transformar o jogo numa sequência de corredores tridimensionais.
+
+O jogador deve compreender o espaço, descobrir caminhos e utilizar as capacidades da personagem para alcançar lugares que inicialmente parecem inacessíveis.
+
+### Hierarquia das referências
+
+1. Bounce define a filosofia mecânica e sistémica.
+2. Sonic define a filosofia de velocidade e momentum.
+3. Super Mario 64 define a filosofia de plataforma, exploração e espaço tridimensional.
+
+Estas referências devem resultar numa identidade original do Solve-Me.
+
+Não desenvolver três minijogos independentes. Desenvolver um único jogo em que estas experiências se complementam.
+
+---
+
+# 2. IDENTIDADE EXISTENTE — PRESERVAR E EVOLUIR
+
+Antes de qualquer modificação, compreender estes elementos.
+
+## 2.1. A personagem principal
+
+O Solve-Me já possui uma personagem geométrica com aparência de plasticina, rosto expressivo e quatro formas.
+
+É uma única personagem.
+
+As formas não representam quatro protagonistas diferentes, nem um sistema de personagens colecionáveis.
+
+A personagem transforma-se e cada transformação altera as suas propriedades, capacidades, movimento e interações.
+
+Preservar:
+
+- A personalidade da personagem.
+- As quatro formas.
+- As cores e os elementos distintivos.
+- A expressividade facial.
+- A identidade de plasticina.
+- O sistema de transformação.
+- Os efeitos de squash and stretch.
+- A ligação entre animação, estado físico e expressão.
+
+A transformação atual alterna entre grupos geométricos e utiliza uma transição de escala. Não a apresentar como se já existisse uma metamorfose geométrica contínua. Desenvolver a transição gradualmente, avaliando a qualidade visual, a estabilidade do collider e a continuidade física.
+
+## 2.2. As quatro formas atuais
+
+### ESFERA — ROLAMENTO E VELOCIDADE
+
+Código de referência: `SHAPE_SPECS.sphere`, `sphereRollPivot` e `triggerShapeAction()`.
+
+Comportamentos existentes:
+
+- Rolamento.
+- Pivot de rotação central.
+- Aceleração.
+- Salto.
+- Impulso frontal.
+- Passagem por espaços estreitos.
+
+Esta forma deve tornar-se a principal expressão da filosofia Bounce e da experiência de velocidade.
+
+Evoluir para:
+
+- Rolamento físico coerente.
+- Conservação de momentum.
+- Aceleração dependente do terreno.
+- Influência do atrito.
+- Quicadas.
+- Interação com rampas.
+- Curvas e superfícies inclinadas.
+- Impulsos.
+- Obstáculos que alterem a trajetória.
+- Exploração de percursos alternativos.
+
+### CUBO — PESO E IMPACTO
+
+Comportamentos existentes:
+
+- Maior massa declarada.
+- Velocidade inferior.
+- Gravidade específica.
+- Pisão.
+- Ativação de placas.
+- Capacidade de empurrar blocos.
+
+Evoluir para:
+
+- Interação física baseada em massa.
+- Empurrar e deslocar objetos.
+- Pressão sobre superfícies.
+- Impactos.
+- Derrubar estruturas quando apropriado.
+- Manipulação de mecanismos.
+- Interação com plataformas e objetos pesados.
+
+O cubo deve oferecer possibilidades que as outras formas não conseguem replicar facilmente.
+
+### TRIÂNGULO — ADERÊNCIA E MOVIMENTO VERTICAL
+
+Comportamentos existentes:
+
+- Wall walking.
+- Aderência a superfícies específicas.
+- Saltos a partir das paredes.
+- Identidade visual própria.
+
+Evoluir para um verdadeiro sistema de interação com superfícies.
+
+Considerar:
+
+- Escalada.
+- Transições entre paredes.
+- Saltos direcionais.
+- Superfícies aderentes.
+- Movimento vertical.
+- Interações com mecanismos arquitetónicos.
+- Novas possibilidades de exploração.
+
+Não transformar esta forma num simples salto mais alto.
+
+### ESTRELA — MOVIMENTO AÉREO E RESSONÂNCIA
+
+Comportamentos existentes:
+
+- Salto duplo.
+- Planeio.
+- Gravidade reduzida.
+- Pulso de ressonância.
+- Interação com cristais.
+
+Evoluir para:
+
+- Controlo aéreo expressivo.
+- Alteração de trajetória.
+- Planeio.
+- Interação com campos e elementos especiais.
+- Ativação de mecanismos à distância.
+- Possibilidades de exploração vertical e horizontal.
+
+Não transformar todas as formas em variantes de uma única habilidade.
+
+Cada uma deve possuir uma função mecânica reconhecível, com vantagens, limitações e aplicações próprias.
+
+## 2.3. Sistema de cópia de formas
+
+O jogo já permite obter formas através de Totens e inimigos, através de `tryCopyNearby()`.
+
+Preservar este princípio e evoluí-lo.
+
+A obtenção de formas deve fazer parte da exploração e da relação com o mundo.
+
+Não substituir este mecanismo por uma seleção de personagens independentes.
+
+Separar, quando necessário, o estado de formas disponíveis na campanha do desbloqueio total utilizado nas ferramentas DEV.
+
+---
+
+# 3. A MECÂNICA DE ASSINATURA — SHAPE SOCKET / ENCAIXE DE FORMAS
+
+Este sistema deve receber atenção especial.
+
+O projeto já possui uma mecânica de encaixe que constitui uma identidade própria.
+
+Referências técnicas:
+
+- `PuzzleElementDef`.
+- `createShapeSocket()`.
+- `RuntimePuzzle`.
+- `insertAnim`.
+- `driveInsertAnim()`.
+- `updatePuzzlesAndBridges()`.
+- `solvePuzzle()`.
+- Sons `playDetectChime`, `playInsertSlide`, `playSnap`, `playLockTing` e `playReject`.
+
+O processo existente inclui:
+
+1. Reconhecimento da forma correta.
+2. Alinhamento com o encaixe.
+3. Flutuação.
+4. Aproximação.
+5. Inserção.
+6. Encaixe.
+7. Ativação do mecanismo.
+8. Saída da personagem.
+
+Preservar e melhorar esta sequência.
+
+O encaixe deve parecer uma interação física e visualmente convincente.
+
+### Requisitos
+
+- A forma deve corresponder visualmente ao espaço.
+- O tamanho deve ser coerente com a abertura.
+- A orientação deve ser correta.
+- A animação deve possuir continuidade espacial.
+- A personagem não pode atravessar paredes incorretamente.
+- O collider deve comportar-se corretamente durante a sequência.
+- A sombra deve acompanhar a posição.
+- A câmara deve enquadrar o acontecimento.
+- O áudio deve acompanhar cada fase.
+- A ativação do mecanismo deve acontecer no momento correto.
+- A saída da personagem deve preservar um estado físico válido.
+
+Uma forma incorreta deve provocar uma reação de rejeição clara e coerente.
+
+Este sistema não deve ser transformado num simples botão de ativação.
+
+### Evolução
+
+Criar uma arquitetura de encaixes reutilizável.
+
+Permitir diferentes tamanhos, orientações, materiais, mecanismos e consequências.
+
+Os encaixes devem coexistir com os restantes sistemas físicos.
+
+Um puzzle pode exigir um encaixe, mas outro pode permitir várias soluções físicas.
+
+O objetivo é tornar o encaixe uma mecânica memorável, sem fazer com que todos os puzzles sejam iguais.
+
+---
+
+# 4. FÍSICA — O CORAÇÃO DO SOLVE-ME
+
+## 4.1. Filosofia
+
+A física deve combinar fundamentos reais com comportamento artístico, estilizado e surreal.
+
+**Real-world physics principles + designed physics + surreal gameplay.**
+
+A simulação deve ser coerente, mas não precisa de reproduzir perfeitamente o mundo real.
+
+O objetivo não é a simulação científica.
+
+O objetivo é uma experiência física divertida, profunda e previsível depois de aprendida.
+
+O jogador deve conseguir compreender como determinado objeto ou superfície se comporta e utilizar essa compreensão para criar soluções.
+
+## 4.2. Diagnóstico técnico obrigatório
+
+A implementação atual concentra a simulação em `GameEngine.ts`.
+
+O método `resolveCollisions()` utiliza:
+
+- Movimento sequencial por eixo.
+- Colisões AABB.
+- Resolução manual de posição.
+- Deteção simplificada de contacto com o chão.
+- Empurrões aplicados através de deslocamentos definidos por código.
+
+A propriedade `mass` está declarada nas formas, mas ainda não constitui uma propriedade efetiva de um solver físico.
+
+Não continuar a acrescentar exceções a este controlador como substituto de uma arquitetura física robusta.
+
+Evoluir o sistema com base em evidência.
+
+## 4.3. Arquitetura física pretendida
+
+Separar claramente:
+
+- Physics World.
+- Character Motor.
+- Rigid Body Simulation.
+- Collision Detection.
+- Collision Resolution.
+- Surface Properties.
+- Gravity Fields.
+- Environmental Forces.
+- Interaction Sensors.
+- Physics Events.
+
+Avaliar a integração de um sistema físico 3D especializado, incluindo uma solução como Rapier 3D.
+
+Comparar tecnicamente:
+
+- Estabilidade.
+- Colisões.
+- Rigid bodies.
+- CCD.
+- Desempenho.
+- Compatibilidade com o projeto atual.
+- Compatibilidade com Three.js WebGPU.
+- Capacidade de suportar as mecânicas específicas do Solve-Me.
+
+Não migrar apenas por preferência tecnológica.
+
+Realizar um teste representativo e documentar a decisão.
+
+O controlador da personagem deve continuar a permitir comportamento arcade e expressivo mesmo quando o mundo utiliza simulação física mais completa.
+
+## 4.4. Características obrigatórias da simulação
+
+Considerar:
+
+- Fixed timestep.
+- Substeps.
+- Interpolação visual.
+- Massa.
+- Inércia.
+- Atrito.
+- Restituição.
+- Impulso.
+- Gravidade.
+- Resistência.
+- Velocidade angular.
+- Colisões contínuas para objetos rápidos.
+- Contactos estáveis.
+- Empilhamento.
+- Objetos dinâmicos.
+- Plataformas móveis.
+- Rampas.
+- Superfícies inclinadas.
+- Objetos empurráveis.
+
+A simulação não pode depender diretamente da frequência de renderização.
+
+## 4.5. Materiais físicos
+
+Definir um sistema de materiais físicos reutilizável.
+
+Cada superfície deve poder possuir parâmetros próprios.
+
+Exemplos:
+
+- Pedra.
+- Plasticina.
+- Metal.
+- Areia.
+- Gelo.
+- Madeira.
+- Superfície elástica.
+- Superfície escorregadia.
+- Superfície aderente.
+- Superfície de aceleração.
+
+Os parâmetros devem produzir consequências reais.
+
+Não criar apenas nomes ou propriedades sem comportamento.
+
+## 4.6. Física surreal
+
+Desenvolver as exceções físicas como sistemas intencionais.
+
+Possibilidades:
+
+- Gravidade reduzida.
+- Gravidade invertida.
+- Campos gravitacionais.
+- Plataformas que acumulam energia.
+- Superfícies que devolvem impulso.
+- Objetos que alteram a sua densidade.
+- Blocos que armazenam energia.
+- Correntes e forças ambientais.
+- Anéis que redirecionam ou amplificam movimento.
+- Áreas com física alterada.
+
+As exceções devem pertencer ao mesmo sistema geral, não ser scripts isolados para cada sala.
+
+## 4.7. A personagem também precisa de física
+
+Os colliders devem respeitar a forma física ativa.
+
+A Esfera deve possuir um comportamento de rolamento adequado.
+
+O Cubo deve reagir ao contacto e aos impactos de maneira compatível com a sua forma.
+
+O Triângulo deve possuir contactos e aderência adequados à escalada.
+
+A Estrela deve manter um controlo aéreo coerente.
+
+Não utilizar o mesmo collider aproximado para todas as formas sem justificar a decisão.
+
+As transformações devem tratar corretamente a continuidade do movimento, o tamanho, o estado físico e a colisão.
+
+---
+
+# 5. GAMEPLAY — TRÊS GRANDES EXPERIÊNCIAS, UM ÚNICO JOGO
+
+O Solve-Me não deve possuir apenas um tipo de nível.
+
+A campanha deve desenvolver diferentes formas de jogar, utilizando os mesmos sistemas centrais.
+
+## 5.1. SPEED / VELOCITY / TIME-TRIAL LEVELS
+
+Referência de filosofia: Sonic.
+
+Criar níveis centrados em velocidade, rolamento, momentum e domínio dos percursos.
+
+O ambiente pode incluir:
+
+- Estradas.
+- Ruas.
+- Circuitos.
+- Curvas.
+- Rampas.
+- Subidas.
+- Descidas.
+- Túneis.
+- Pontes.
+- Plataformas de aceleração.
+- Anéis.
+- Obstáculos.
+- Percursos elevados.
+- Saltos.
+- Rotas alternativas.
+
+A Esfera deve ter especial importância nestes níveis, mas não limitar a experiência a uma única forma.
+
+### Design do percurso
+
+O percurso deve ensinar a utilizar a velocidade.
+
+Exemplo de progressão:
+
+- Aceleração inicial.
+- Primeira descida.
+- Curva que exige controlo.
+- Rampa que utiliza o momentum acumulado.
+- Obstáculos que obrigam a escolher uma trajetória.
+- Atalho opcional.
+- Sequência aérea.
+- Reta final.
+
+Criar situações em que o jogador possa aprender a conservar velocidade em vez de carregar simplesmente numa tecla de aceleração.
+
+### Time Trial
+
+Implementar, quando apropriado:
+
+- Cronómetro.
+- Checkpoints.
+- Tempos parciais.
+- Reinício rápido.
+- Melhores tempos.
+- Medalhas ou classificações.
+- Ghost replay.
+- Rotas alternativas.
+- Desafios de domínio.
+
+O cronómetro deve fazer parte do design do nível, não ser uma funcionalidade colocada por cima de um percurso normal.
+
+## 5.2. PHYSICS PUZZLE LEVELS
+
+Referência de filosofia: Bounce e Bounce Tales.
+
+Os puzzles devem resultar das propriedades físicas dos sistemas.
+
+O jogador deve pensar:
+
+- Qual é a forma adequada?
+- Que propriedade posso utilizar?
+- Como posso alterar a trajetória?
+- Como posso deslocar este objeto?
+- Como posso ativar o mecanismo?
+- Posso combinar duas propriedades?
+- Existe uma solução diferente daquela que imaginei inicialmente?
+
+Utilizar e desenvolver:
+
+- Shape sockets.
+- Placas de pressão.
+- Blocos empurráveis.
+- Objetos dinâmicos.
+- Pontes.
+- Plataformas.
+- Impulsos.
+- Gravidade.
+- Superfícies especiais.
+- Elementos ambientais.
+- Inimigos.
+- Objetos que reagem à física.
+
+Um puzzle bem construído deve permitir experimentação e, quando fizer sentido, mais de uma solução.
+
+Não utilizar apenas proximidade e botões para simular interações físicas.
+
+## 5.3. 3D PLATFORMING AND EXPLORATION
+
+Referência de filosofia: Super Mario 64.
+
+Criar níveis tridimensionais com:
+
+- Plataformas.
+- Alturas.
+- Profundidade.
+- Percursos verticais.
+- Saltos de precisão.
+- Áreas secretas.
+- Rotas secundárias.
+- Obstáculos.
+- Mecanismos.
+- Zonas exploráveis.
+- Descobertas.
+- Objetivos opcionais.
+
+A câmara deve permitir ao jogador compreender o espaço.
+
+A exploração deve recompensar a utilização inteligente das quatro formas.
+
+Não transformar estes níveis em sequências de plataformas aleatórias.
+
+## 5.4. NÍVEIS HÍBRIDOS
+
+As três experiências devem combinar-se de forma natural.
+
+Um nível pode começar como exploração, introduzir um puzzle e terminar numa sequência de velocidade.
+
+Outro pode utilizar um desafio de platforming para ensinar uma habilidade necessária numa área posterior.
+
+A campanha deve desenvolver combinações progressivamente mais sofisticadas.
+
+---
+
+# 6. WORLD DESIGN E LEVEL DESIGN
+
+O jogo deve crescer para suportar várias regiões, ambientes e conjuntos de níveis.
+
+Não definir a dimensão do jogo apenas através da dimensão matemática de uma sala.
+
+A atual `room1_1km2` utiliza um plano amplo de chão e elementos posicionados numa área de 1000 × 1000 metros. Isto é uma câmara de teste, não representa por si só um mundo completo de exploração.
+
+Evoluir para ambientes verdadeiramente construídos.
+
+## 6.1. Estrutura de conteúdo
+
+Criar uma arquitetura que permita adicionar:
+
+- Novas regiões.
+- Novos ambientes.
+- Novos níveis.
+- Novos percursos.
+- Novos puzzles.
+- Novos desafios temporizados.
+- Novos segredos.
+- Novos elementos físicos.
+
+Não impor um open world genérico.
+
+Também não limitar o jogo a pequenas salas fechadas.
+
+A estrutura deve suportar áreas amplas e exploráveis, níveis especializados e progressão entre ambientes.
+
+A organização exata da campanha deve ser proposta com base na identidade atual, sem inventar lore, hub, moedas, sistemas gacha ou histórias que ainda não foram definidos pelo proprietário.
+
+## 6.2. Cada nível deve possuir
+
+- Identidade.
+- Objetivo.
+- Estrutura espacial.
+- Mecânicas centrais.
+- Mecânicas secundárias.
+- Introdução das regras.
+- Desenvolvimento da dificuldade.
+- Momentos de descoberta.
+- Obstáculos.
+- Possíveis rotas alternativas.
+- Condições de conclusão.
+- Critérios de teste.
+
+## 6.3. Level Design Toolkit
+
+Desenvolver ferramentas para criar níveis sem escrever toda a geometria e lógica diretamente no `GameEngine.ts`.
+
+Suportar:
+
+- Plataformas.
+- Rampas.
+- Curvas.
+- Estradas.
+- Trilhos.
+- Túneis.
+- Pontes.
+- Plataformas móveis.
+- Anéis.
+- Boosters.
+- Campos físicos.
+- Checkpoints.
+- Sensores.
+- Mecanismos.
+- Obstáculos.
+- Áreas secretas.
+
+Os níveis devem continuar a utilizar os mesmos sistemas físicos e de interação.
+
+---
+
+# 7. INIMIGOS E OBSTÁCULOS
+
+O projeto possui:
+
+- `cube_sentinel`.
+- `pyramid_hopper`.
+- `rolling_orb`.
+- `spiky_crawler`.
+
+O sistema de inimigos utiliza estados de patrulha, perseguição e regresso.
+
+Preservar a identidade visual dos inimigos já existentes, particularmente o Spiky Crawler e os seus detalhes geométricos, metálicos e ornamentais.
+
+Expandir os comportamentos com base na relação entre inimigos e mundo.
+
+Os inimigos devem poder ser:
+
+- Obstáculos.
+- Fontes de perigo.
+- Elementos de puzzles.
+- Elementos móveis.
+- Fontes de transformação.
+- Objetos que interagem com plataformas e mecanismos.
+- Elementos que o jogador pode ultrapassar de maneiras distintas.
+
+Estudar a interação entre o jogador e os inimigos em Bounce Tales.
+
+O combate convencional não deve tornar-se o centro do jogo.
+
+A prioridade continua a ser movimento, física, puzzles, plataforma e exploração.
+
+---
+
+# 8. DIREÇÃO VISUAL — EVOLUIR A IDENTIDADE EXISTENTE
+
+## 8.1. Estilo principal
+
+A direção visual desejada é:
+
+**Stylized Realism + Anime/Cel Shading + Subtle PSX Nostalgia.**
+
+Os shaders cel e anime constituem a linguagem gráfica principal.
+
+O resultado deve combinar:
+
+- Formas estilizadas.
+- Materiais visualmente credíveis.
+- Iluminação artística.
+- Cores com identidade.
+- Volume.
+- Profundidade.
+- Expressividade.
+- Uma atmosfera nostálgica subtil.
+
+Não substituir a direção visual por fotorealismo.
+
+Não transformar o jogo num anime genérico.
+
+Não exagerar a influência PSX.
+
+## 8.2. Sistemas visuais já existentes
+
+Preservar e desenvolver:
+
+- `MeshToonNodeMaterial`.
+- `createAnimeToonMaterial()`.
+- `createAnimeToonGradient()`.
+- Shaders TSL.
+- Fresnel rim lighting.
+- `addAnimeOutline()`.
+- Texturas procedurais.
+- Iluminação quente.
+- Sombras.
+- Materiais de plasticina.
+- Motivos geométricos.
+- Reflexos seletivos.
+
+O sistema atual possui uma rampa de três bandas. Não considerar que isso esgota o potencial do cel shading.
+
+Investigar melhores transições, configuração de materiais, resposta de luz, contornos e highlights.
+
+O contorno não deve ser exagerado nem aplicado indiscriminadamente.
+
+## 8.3. Stylized realism
+
+A estilização deve preservar a leitura dos materiais.
+
+Metal deve parecer metal.
+
+Pedra deve possuir volume.
+
+Superfícies polidas devem responder à iluminação.
+
+A água deve possuir leitura visual e física.
+
+A plasticina da personagem deve conservar a identidade tátil e suave.
+
+Utilizar propriedades de materiais mais realistas quando ajudarem a imagem, sem abandonar o cel shading como linguagem principal.
+
+## 8.4. Nostalgia PSX
+
+A nostalgia deve ser discreta e controlada.
+
+Pode aparecer através da paleta, da composição, das formas, da arquitetura, da neblina, dos cenários e da atmosfera.
+
+Não utilizar baixa resolução, serrilhado, texturas degradadas ou geometria extremamente reduzida como requisitos obrigatórios.
+
+O objetivo é uma imagem bonita e expressiva, com uma memória estética retro.
+
+## 8.5. Paleta existente
+
+O projeto já utiliza uma identidade cromática com:
+
+- Terracota.
+- Ocre.
+- Marfim.
+- Areia.
+- Verde-azulado.
+- Índigo.
+- Detalhes metálicos e dourados.
+
+Preservar essa linguagem como ponto de partida.
+
+Estudar os motivos geométricos inspirados na Samakaka presentes nos materiais e elementos arquitetónicos.
+
+Utilizar esses motivos com intenção artística e contexto, sem os espalhar indiscriminadamente por todos os objetos.
+
+## 8.6. Referências artísticas armazenadas
+
+Inspecionar os assets existentes em:
+
+- `concept-art/plataforma-espinhos-anime.jpg`.
+- `public/assets/aistudio/`.
+
+Existem referências dos rostos, expressões, quatro formas e inimigos.
+
+Tratar esses recursos como documentação visual do desenvolvimento.
+
+Identificar quais são referências, quais são assets de produção e quais precisam de ser reconstruídos.
+
+Não descartá-los automaticamente nem assumir que uma imagem de referência já é um asset final utilizável.
+
+---
+
+# 9. PERSONAGEM, ANIMAÇÃO E GAME FEEL
+
+O jogo já possui um sistema facial que reage ao estado da personagem.
+
+Referências:
+
+- `FacialController`.
+- `AnimeFacePainter`.
+- `updateExpression()`.
+- `squashY`.
+- `landTimer`.
+- `happyBurstTimer`.
+- `isWallWalking`.
+- `isGliding`.
+
+Preservar essa integração.
+
+Expandir as reações faciais e corporais para refletir:
+
+- Esforço.
+- Medo.
+- Velocidade.
+- Impacto.
+- Quicadas.
+- Queda.
+- Recuperação.
+- Transformação.
+- Sucesso num puzzle.
+- Falha.
+- Exploração.
+- Descoberta.
+
+O Game Feel deve integrar:
+
+- Animação.
+- Física.
+- Câmara.
+- Áudio.
+- Partículas.
+- Reações visuais.
+- Movimento corporal.
+- Feedback de interação.
+
+Cada ação deve ser compreensível e satisfatória.
+
+Uma grande colisão deve comunicar força.
+
+Um salto deve comunicar energia.
+
+Uma aterragem deve transmitir o peso da personagem.
+
+Uma transformação deve parecer importante.
+
+Um encaixe perfeito deve produzir um momento visual e sonoro memorável.
+
+Evitar efeitos excessivos que ocultem a leitura física do jogo.
+
+---
+
+# 10. CÂMARA E CONTROLO
+
+O projeto já suporta:
+
+- `adventure3d`.
+- `side25d`.
+- `isometric`.
+
+Preservar essas opções e avaliar a utilização adequada em diferentes níveis.
+
+A câmara deve adaptar-se à experiência.
+
+### Velocidade
+
+Dar prioridade a:
+
+- Leitura do percurso.
+- Antecipação das curvas.
+- Sensação de aceleração.
+- FOV progressivo quando apropriado.
+- Seguimento estável.
+
+### Puzzles
+
+Dar prioridade a:
+
+- Visibilidade dos mecanismos.
+- Leitura espacial.
+- Precisão.
+- Compreensão das distâncias.
+
+### Plataforma e exploração
+
+Dar prioridade a:
+
+- Visibilidade das plataformas.
+- Compreensão da profundidade.
+- Prevenção de clipping.
+- Controlo do enquadramento.
+- Liberdade de orientação.
+
+Preservar os controlos atuais:
+
+- WASD e setas.
+- Espaço.
+- Shift/F.
+- E.
+- V.
+- Q/Z/C.
+- Ctrl.
+- Controlos táteis.
+
+Avaliar e implementar suporte adequado a gamepad sem quebrar o teclado ou os controlos táteis.
+
+Permitir uma configuração de inputs organizada.
+
+---
+
+# 11. ÁUDIO E FEEDBACK
+
+O projeto já possui áudio sintetizado via Web Audio.
+
+Existem sons para:
+
+- Saltar.
+- Transformar.
+- Aterrar.
+- Pulso.
+- Dano.
+- Recolha.
+- Resolução de puzzles.
+- Rejeição do encaixe.
+- Reconhecimento.
+- Inserção.
+- Trancamento.
+- Abertura de portas.
+- Portal.
+
+Preservar as funções existentes e expandir o sistema.
+
+Criar relações entre propriedades físicas e som.
+
+O som deve reagir a:
+
+- Velocidade.
+- Atrito.
+- Rolamento.
+- Impactos.
+- Material.
+- Massa.
+- Quicadas.
+- Transformações.
+- Mecanismos.
+- Ambiente.
+
+Evitar que todas as interações tenham sons genéricos.
+
+---
+
+# 12. ARQUITETURA DO PROJETO
+
+A base atual deve ser mantida e evoluída.
+
+Tecnologias identificadas:
+
+- React.
+- TypeScript.
+- Vite.
+- Three.js 0.187.
+- Three.js WebGPU.
+- TSL.
+
+Não migrar para Godot ou outro motor sem uma justificação técnica demonstrável.
+
+A arquitetura deve separar responsabilidades sem criar um segundo jogo paralelo.
+
+## Ficheiros principais a preservar e compreender
+
+| Ficheiro                           | Responsabilidade atual                                        |
+| ---------------------------------- | ------------------------------------------------------------- |
+| `src/App.tsx`                      | Inicialização do jogo e entrada                               |
+| `src/game/GameEngine.ts`           | Simulação, mundo, personagem, inimigos, câmara e lógica atual |
+| `src/game/types.ts`                | Tipos e definições de formas, objetos e níveis                |
+| `src/game/levels.ts`               | Dados das quatro salas existentes                             |
+| `src/game/models.ts`               | Geometria procedural da personagem, inimigos e mecanismos     |
+| `src/game/materials.ts`            | Materiais, shaders e texturas                                 |
+| `src/game/facialController.ts`     | Reações da personagem                                         |
+| `src/game/faceRenderer.ts`         | Renderização facial                                           |
+| `src/game/audio.ts`                | Áudio                                                         |
+| `src/components/GameHud.tsx`       | Interface                                                     |
+| `src/components/TouchControls.tsx` | Controlos táteis                                              |
+| `src/components/DevMenu.tsx`       | Ferramentas de desenvolvimento                                |
+
+O `GameEngine.ts` já contém muitos sistemas diferentes.
+
+Planejar a separação gradual em módulos, evitando uma reconstrução de alto risco.
+
+Responsabilidades futuras recomendadas:
+
+- PhysicsWorld.
+- CharacterMotor.
+- ShapeTransformationSystem.
+- InteractionSystem.
+- PuzzleSystem.
+- LevelRuntime.
+- EnemySystem.
+- CameraSystem.
+- EnvironmentalSystem.
+- AudioSystem.
+- VFXSystem.
+
+Os nomes são orientações de arquitetura, não uma obrigação de criar dezenas de ficheiros sem necessidade.
+
+---
+
+# 13. FERRAMENTAS DEV E PRODUÇÃO DE NÍVEIS
+
+O menu de desenvolvimento existente possui funcionalidades valiosas:
+
+- Seleção de salas.
+- Teletransporte.
+- Alteração de velocidade.
+- Alteração de salto.
+- Alteração da gravidade.
+- Escala temporal.
+- God mode.
+- Noclip.
+- Congelamento de inimigos.
+- Visualização de colisores.
+- Visualização de sensores.
+- Ajustes de câmara.
+- Criação de inimigos.
+- Criação de coletáveis.
+- Resolução de puzzles.
+
+Não eliminar estas ferramentas.
+
+Evoluí-las para apoiar a criação de níveis e testes físicos.
+
+Considerar:
+
+- Inspeção de corpos físicos.
+- Massa.
+- Velocidade.
+- Velocidade angular.
+- Forças.
+- Contactos.
+- Normais de colisão.
+- Materiais.
+- Estado das plataformas.
+- Eventos de puzzle.
+- Checkpoints.
+- Temporizadores.
+- Rotas.
+- Telemetria dos níveis.
+
+O menu DEV deve continuar separado da experiência normal do jogador.
+
+---
+
+# 14. EVOLUÇÃO DOS NÍVEIS EXISTENTES
+
+Não descartar as quatro salas existentes.
+
+Cada uma deve ser avaliada pelo seu valor para a evolução do jogo.
+
+### room0_vazio
+
+Manter como sandbox técnico de física e colisões.
+
+Deve permitir testar novas propriedades sem depender de um nível de campanha.
+
+### room1_1km2
+
+Manter os elementos importantes:
+
+- Câmara extensa.
+- Ponto A.
+- Ponto B.
+- Pistas de saltos.
+- Túnel de rolamento.
+- Blocos empurráveis.
+- Pontes.
+- Quatro encaixes de formas.
+- Totens.
+- Inimigos.
+- Faíscas.
+
+Reavaliar a distribuição espacial e transformar este protótipo numa experiência mais rica.
+
+O tamanho de 1 km² não deve ser tratado como conteúdo final.
+
+### room2_ascent
+
+Preservar a ideia de ascensão vertical.
+
+Evoluir a torre para uma experiência de platforming tridimensional mais profunda, aproveitando escalada, planeio, saltos e encaixes.
+
+### room3_secret
+
+Preservar a ideia do buraco geométrico, passagem secreta e porta pesada.
+
+Evoluir a sala para uma experiência de descoberta e interação espacial.
+
+As salas antigas podem permanecer acessíveis no menu DEV como mapas de teste, mesmo quando forem substituídas por versões de campanha.
+
+---
+
+# 15. ASSETS E PRODUÇÃO VISUAL
+
+Produzir conteúdo que seja realmente integrado no jogo.
+
+Não entregar apenas conceitos, descrições ou imagens de referência.
+
+Inspecionar as ferramentas existentes e produzir os modelos, geometrias, materiais e efeitos necessários.
+
+Utilizar:
+
+- Modelação procedural.
+- Blender quando adequado.
+- Geometria 3D.
+- Shaders.
+- Materiais.
+- Texturas.
+- Sistemas de animação.
+- Efeitos.
+- Ferramentas de construção de níveis.
+
+A produção procedural não deve resultar em ambientes compostos exclusivamente por caixas e cilindros.
+
+Criar formas arquitetónicas, terrenos, percursos, estruturas, vegetação e objetos que contribuam para a identidade dos níveis.
+
+Os assets devem possuir:
+
+- Escala.
+- Pivots.
+- Materiais.
+- Colliders.
+- Hierarquia.
+- Otimização.
+- Integração com o jogo.
+
+---
+
+# 16. VERIFICAÇÃO E QUALIDADE
+
+Não aceitar declarações de sucesso sem evidências.
+
+A qualidade deve ser verificada em jogo, não apenas através de código ou descrições.
+
+## 16.1. Baseline
+
+Antes de modificar:
+
+- Instalar e compilar o projeto.
+- Executar o lint existente.
+- Abrir a aplicação.
+- Inspecionar as quatro salas.
+- Capturar imagens.
+- Verificar controlos.
+- Verificar transformações.
+- Verificar encaixes.
+- Verificar inimigos.
+- Registar erros.
+- Medir o desempenho inicial.
+
+Como não existe uma suite de testes dedicada no baseline atual, criar testes adequados e documentar a sua cobertura.
+
+## 16.2. Testes específicos do Solve-Me
+
+### Personagem
+
+- Esfera rola corretamente.
+- Cubo executa o pisão.
+- Triângulo escala corretamente.
+- Estrela realiza o salto duplo e planeio.
+- Transformações alteram corretamente as propriedades.
+- Colisores respeitam as formas.
+
+### Encaixes
+
+- Forma correta é reconhecida.
+- Forma incorreta é rejeitada.
+- Alinhamento é correto.
+- Inserção não atravessa geometria.
+- Ativação ocorre no momento esperado.
+- O mecanismo reage.
+- A personagem sai do encaixe num estado físico válido.
+
+### Física
+
+- Objetos podem ser empurrados.
+- Massa afeta o comportamento.
+- Materiais apresentam diferenças.
+- Rampas afetam a velocidade.
+- Objetos colidem corretamente.
+- Contactos não causam saltos artificiais.
+- A simulação permanece estável em diferentes FPS.
+
+### Inimigos
+
+- Patrulha.
+- Perseguição.
+- Regresso.
+- Contacto.
+- Pisão quando apropriado.
+- Interação com o cenário.
+
+### Níveis
+
+- Objetivos acessíveis.
+- Rotas funcionais.
+- Checkpoints.
+- Puzzles.
+- Portas.
+- Pontes.
+- Segredos.
+- Progressão.
+
+## 16.3. Auditoria visual independente
+
+Utilizar um crítico independente, separado do implementador.
+
+Sempre que possível, um novo subagente por rodada.
+
+O crítico deve observar renders e vídeos reais do jogo.
+
+Não deve receber explicações do implementador a justificar defeitos.
+
+Avaliar:
+
+- Identidade visual.
+- Formas da personagem.
+- Shaders.
+- Materiais.
+- Iluminação.
+- Câmaras.
+- Efeitos.
+- Animações.
+- Legibilidade dos níveis.
+- Estabilidade temporal.
+
+## 16.4. Escala de aprovação
+
+Utilizar cinco estados:
+
+1. FALHA CRÍTICA.
+2. FALHA GRAVE.
+3. REPROVADO COM FALHAS MÉDIAS.
+4. APROVADO COM AJUSTES MENORES.
+5. APROVADO.
+
+Defeitos não podem ser escondidos ou reclassificados sem evidência.
+
+## 16.5. Performance
+
+Medir:
+
+- FPS médio.
+- Frame time.
+- Percentil 99.
+- Picos.
+- Consumo de memória.
+- Draw calls.
+- Custo da física.
+- Custo de renderização.
+
+Considerar o hardware atual do proprietário, que inclui Intel UHD 620 e 12 GB de RAM.
+
+Não limitar a qualidade visual máxima ao hardware mais modesto.
+
+Criar configurações escaláveis para que o projeto tenha margem para sistemas mais potentes e continue utilizável em máquinas modestas.
+
+---
+
+# 17. MODO DE TRABALHO
+
+Executar a missão como desenvolvimento real, e não como exercício de documentação.
+
+## MISSION 00 — BASELINE E AUDITORIA
+
+Inspecionar o projeto atual e verificar o seu comportamento real.
+
+Entregar:
+
+- Relatório de arquitetura.
+- Sistemas existentes.
+- Sistemas funcionais.
+- Sistemas incompletos.
+- Problemas identificados.
+- Resultados dos testes iniciais.
+- Capturas de referência.
+
+Não inventar testes nem resultados.
+
+## MISSION 01 — PHYSICS ARCHITECTURE
+
+Definir e implementar a evolução da arquitetura física.
+
+Criar uma experiência de teste contendo:
+
+- Personagem.
+- Rampa.
+- Esfera.
+- Cubo.
+- Bloco empurrável.
+- Superfície com atrito diferente.
+- Obstáculo.
+- Plataforma.
+
+Demonstrar que a física funciona com regras reutilizáveis.
+
+Não substituir os sistemas existentes antes de validar a nova base.
+
+## MISSION 02 — CHARACTER MOVEMENT
+
+Evoluir as quatro formas.
+
+O objetivo é que cada uma se sinta diferente e divertida de controlar.
+
+Priorizar a esfera, momentum e velocidade, sem abandonar o cubo, triângulo e estrela.
+
+## MISSION 03 — INTERACTION AND PUZZLES
+
+Evoluir os encaixes de formas e a interação física com o mundo.
+
+Criar combinações reais entre objetos, mecanismos, personagens e ambiente.
+
+## MISSION 04 — LEVEL FRAMEWORK
+
+Desenvolver ferramentas de construção de níveis e estruturas reutilizáveis.
+
+Não continuar a construir todas as salas diretamente como listas de caixas no `levels.ts`.
+
+## MISSION 05 — GAMEPLAY VERTICAL SLICES
+
+Criar e validar três experiências representativas:
+
+A. Um nível de velocidade/time trial, baseado em momentum e percursos.
+
+B. Um nível de puzzles físicos, centrado nos encaixes e na interação entre sistemas.
+
+C. Um nível de exploração e platforming 3D, com verticalidade, segredos e percursos alternativos.
+
+Os três níveis devem utilizar o mesmo núcleo de jogo.
+
+Não criar três protótipos desconectados.
+
+## MISSION 06 — VISUAL AND ENVIRONMENT
+
+Expandir a direção artística, materiais, cenários, geometria, ambientes e efeitos.
+
+Preservar a linguagem cel/anime, o stylized realism e a nostalgia PSX subtil.
+
+## MISSION 07 — AUDIO, GAME FEEL AND PRESENTATION
+
+Integrar som, feedback, câmara, animação e interface.
+
+## MISSION 08 — QA AND OPTIMIZATION
+
+Testar os sistemas em conjunto.
+
+Corrigir os problemas encontrados.
+
+Produzir evidências, métricas e relatório final.
+
+Cada missão deve possuir:
+
+- Objetivo.
+- Estado inicial.
+- Ficheiros afetados.
+- Alterações.
+- Testes.
+- Resultados.
+- Evidências.
+- Problemas.
+- Próximo passo.
+
+Não parar depois de produzir o plano e os documentos.
+
+Depois da auditoria, avançar para implementação progressiva, com testes e entregas reais.
+
+---
+
+# 18. SKILLS E DOCUMENTAÇÃO ESPECÍFICAS
+
+Criar conhecimentos internos e ferramentas reutilizáveis, diretamente relacionados com o Solve-Me.
+
+Não produzir documentos genéricos apenas para aumentar o número de ficheiros.
+
+As disciplinas importantes são:
+
+1. Bounce-Inspired Mechanics Design.
+2. Momentum and Rolling Physics Design.
+3. 3D Character Movement Design.
+4. Shape Transformation Design.
+5. Shape Socket and Interaction Design.
+6. Physics Puzzle Design.
+7. Sonic-Inspired Speed Level Design.
+8. Mario 64-Inspired 3D Exploration Design.
+9. Platforming and Traversal Design.
+10. Camera and Control Design.
+11. Game Feel and Feedback Design.
+12. Anime/Cel Shader Art Direction.
+13. Stylized Environment and Asset Design.
+14. Color and Material Design.
+15. Audio Feedback Design.
+16. Physics Testing and QA.
+
+Cada skill deve conter princípios, exemplos do próprio projeto, critérios de utilização e checklists.
+
+As skills devem ajudar os agentes a fazer melhores alterações e não substituir o trabalho de implementação.
+
+---
+
+# 19. REGRAS INEGOCIÁVEIS
+
+- O Solve-Me existente é o ponto de partida.
+- Não começar um jogo novo.
+- Não criar um protótipo paralelo.
+- Não apagar as quatro formas.
+- Não substituir a personagem por um personagem humano genérico.
+- Não transformar o jogo num RPG de combate.
+- Não implementar gacha.
+- Não criar personagens jogáveis independentes para substituir as transformações.
+- Não remover os encaixes geométricos.
+- Não trocar os shaders cel/anime por PBR genérico.
+- Não tornar a influência PSX exagerada.
+- Não confundir mundo grande com espaços vazios.
+- Não acrescentar mecânicas isoladas sem integração.
+- Não transformar todos os níveis em puzzles.
+- Não transformar todos os níveis em circuitos.
+- Não copiar diretamente os jogos de referência.
+- Não fazer refactors gigantes sem testes.
+- Não declarar funcionalidades implementadas quando existem apenas como código incompleto.
+- Não afirmar que o jogo foi validado sem o executar.
+- Não inventar métricas.
+
+A direção criativa pertence ao proprietário do projeto.
+
+As decisões técnicas devem ser autónomas sempre que possível, mas as mudanças profundas de identidade devem ser justificadas e não presumidas.
+
+---
+
+# 20. CRITÉRIO FINAL
+
+O Solve-Me deve evoluir para um jogo em que:
+
+- A personagem é memorável.
+- As quatro formas possuem identidades mecânicas fortes.
+- A física cria oportunidades e desafios.
+- O movimento é satisfatório.
+- A velocidade tem profundidade.
+- Os puzzles recompensam a experimentação.
+- Os encaixes são uma mecânica de assinatura.
+- Os níveis oferecem espaço para exploração.
+- Os obstáculos e inimigos participam nos sistemas.
+- A câmara ajuda o jogador a compreender o espaço.
+- A apresentação visual possui uma identidade própria.
+- Os shaders cel/anime definem a imagem.
+- A nostalgia PSX enriquece a atmosfera.
+- Os cenários possuem beleza e propósito.
+- Os sistemas são reutilizáveis.
+- A campanha pode crescer sem reconstruir o núcleo técnico.
+
+**Não quero que o Solve-Me pareça um platformer genérico que recebeu quatro formas geométricas.**
+
+Quero que as quatro formas, a física, os encaixes, o movimento, os obstáculos e os puzzles sejam aquilo que faz o Solve-Me ser reconhecido.
+
+Bounce deve estar presente na maneira como o jogador interage com a física.
+
+Sonic deve estar presente na maneira como o jogador ganha, conserva e utiliza velocidade.
+
+Super Mario 64 deve estar presente na maneira como o jogador explora e domina o espaço tridimensional.
+
+Mas a experiência final deve pertencer ao Solve-Me.
+
+O objetivo é construir um jogo grande, belo, profundo, divertido e tecnicamente evolutivo.
+
+**A física deve ser uma fonte de criatividade. O movimento deve ser uma fonte de prazer. Os níveis devem transformar as mecânicas em experiências. E tudo deve pertencer ao mesmo universo.**
+
+## **A minha recomendação para o primeiro pedido ao Arena**
+
+Há uma decisão que eu gostaria de sublinhar: não pediria ao Arena para implementar simultaneamente o mundo inteiro, dezenas de mecânicas e todos os níveis.
+
+Pediria que começasse por **provar a arquitetura de física no próprio Solve-Me**, preservando a personagem e os encaixes atuais, e logo depois desenvolvesse três níveis representativos: velocidade, puzzle físico e exploração 3D.
+
+Isso não reduz a ambição do jogo. É a forma de impedir que a ambição se transforme em sistemas superficiais que nunca funcionam verdadeiramente em conjunto.
+
+E, sobretudo, o Arena não deve olhar para o Solve-Me e perguntar: *"Como posso transformá-lo num jogo de plataforma?"*
+
+Deve perguntar:
+
+**"Como faço estas quatro formas, esta física e esta mecânica de encaixe tornarem-se a base de um grande jogo de plataforma e aventura?"**
+
+Essa é a diferença entre começar outro projeto e levar o nosso projeto para onde realmente queres chegar.

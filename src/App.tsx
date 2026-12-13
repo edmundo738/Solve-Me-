@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
 import { TouchControls } from './components/TouchControls';
@@ -46,6 +47,10 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDev, setShowDev] = useState(false);
+  const [devBuilderOpen, setDevBuilderOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('devbuilder') === '1' || params.get('editor') === '1';
+  });
 
   useEffect(() => {
     return subscribeDebug((entry) => {
@@ -81,6 +86,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (devBuilderOpen) return;
     const el = mountRef.current;
     if (!el) return;
 
@@ -155,7 +161,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [syncMovementInput]);
+  }, [devBuilderOpen, syncMovementInput]);
 
   // Center-screen drag / swipe to orbit camera smoothly on both Android & PC
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -199,6 +205,16 @@ export default function App() {
   const handleSwitchRoom = (room: RoomId) => {
     engineRef.current?.loadRoom(room);
   };
+
+  if (devBuilderOpen) {
+    return (
+      <DevBuilderStudio
+        onExitToGame={() => {
+          setDevBuilderOpen(false);
+        }}
+      />
+    );
+  }
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-[#F6E6CC]">
@@ -245,7 +261,15 @@ export default function App() {
       />
 
       {/* Developer debug menu (tecla ` ou botão 🐛) */}
-      <DevMenu open={showDev} engine={engineRef.current} onToggle={() => setShowDev((prev) => !prev)} />
+      <DevMenu
+        open={showDev}
+        engine={engineRef.current}
+        onToggle={() => setShowDev((prev) => !prev)}
+        onOpenDevBuilder={() => {
+          setShowDev(false);
+          setDevBuilderOpen(true);
+        }}
+      />
 
       {/* Mobile & Touch Controls (always reachable on Android/tablet and usable for testing on PC) */}
       <TouchControls

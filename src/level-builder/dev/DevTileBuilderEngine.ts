@@ -1,0 +1,1136 @@
+import * as THREE from 'three/webgpu';
+import { FacialController } from '../../game/facialController';
+import {
+  createAnimeToonMaterial,
+  createProceduralTextures,
+  type ProceduralTextureSet,
+} from '../../game/materials';
+import { createClayPlayerRig, type ClayPlayerRig } from '../../game/models';
+import { SHAPE_SPECS, type InputState, type ShapeForm } from '../../game/types';
+import {
+  DEFAULT_GRID_SETTINGS,
+  GridOccupancyMap,
+  gridToWorldAnchor,
+  isCellInBounds,
+  quarterTurnToRadians,
+  rotateXZ,
+  worldToGridCell,
+} from '../core/Grid3D';
+import { TileRegistry } from '../core/TileRegistry';
+import { generateTileDecorations } from '../decoration/DecorationPlacer';
+import {
+  createTileMaterialLibrary,
+  type TileMaterialLibrary,
+} from '../materials/TileMaterialLibrary';
+import { AnalyticalTilePhysicsBackend } from '../physics/AnalyticalTilePhysics';
+import {
+  PhysicsWorldFacade,
+  createInitialPhysicsPlayerState,
+  type PhysicsBackendId,
+} from '../physics/PhysicsWorldFacade';
+import {
+  RapierPrototypeBackend,
+  runRapierComparativeBenchmark,
+  type RapierComparativeReport,
+} from '../physics/RapierPrototypeBackend';
+import {
+  createEmptyLevelAsset,
+  parseLevelAsset,
+  serializeLevelAsset,
+  type LevelAsset,
+  type TileInstance,
+} from '../schema/LevelAsset';
+import type { GridOffset, QuarterTurn } from '../schema/TileConnector';
+import type { TileDefinition } from '../schema/TileDefinition';
+import {
+  buildTileGeometryFromDefinition,
+  createStarterTileRegistry,
+} from '../tiles/StarterTileCatalog';
+import type { BuiltTileGeometry } from '../transitions/TransitionBuilder';
+import {
+  createDemoShowcaseLevelAsset,
+  loadDevLevelFromLocalStorage,
+  saveDevLevelToLocalStorage,
+  validateTilePlacementInWorld,
+} from './DemoShowcaseBuilder';
+
+export type BuilderTool = 'place' | 'erase';
+export type BuilderMode = 'build' | 'play';
+
+export interface DevBuilderHoverInfo {
+  cell: GridOffset | null;
+  canPlace: boolean;
+  reasons: string[];
+  checkedFaces: number;
+  occupyingTileName: string | null;
+}
+
+export interface DevBuilderSnapshot {
+  mode: BuilderMode;
+  tool: BuilderTool;
+  selectedTileId: string;
+  rotation: QuarterTurn;
+  activeLayerY: number;
+  strictConnectors: boolean;
+  decorEnabled: boolean;
+  decorDensity: number;
+  decorSeed: number;
+  decorCount: number;
+  tileCount: number;
+  occupiedCells: number;
+  fps: number;
+  hover: DevBuilderHoverInfo;
+  playState: {
+    shape: ShapeForm;
+    speed: number;
+    angularSpeed: number;
+    y: number;
+    grounded: boolean;
+    isWallWalking: boolean;
+    isGliding: boolean;
+    surfaceName: string;
+    slopeDegrees: number;
+    physicsBackend: PhysicsBackendId;
+    lastSubsteps: number;
+    rapierLoading: boolean;
+  };
+  benchmarkReport: RapierComparativeReport | null;
+  benchmarkRunning: boolean;
+  lastMessage: string | null;
+}
+
+interface BuiltTileRenderEntry {
+  instance: TileInstance;
+  def: TileDefinition;
+  built: BuiltTileGeometry;
+  mesh: THREE.Mesh;
+}
+
+const _raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+const _hitPt = new THREE.Vector3();
+const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+export class DevTileBuilderEngine {
+  private container: HTMLElement;
+  private onSnapshot: (snap: DevBuilderSnapshot) => void;
+  private renderer!: THREE.WebGPURenderer;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private textures!: ProceduralTextureSet;
+  private tileMaterials!: TileMaterialLibrary;
+  private registry: TileRegistry = createStarterTileRegistry();
+
+  private geometryCache = new Map<string, BuiltTileGeometry>();
+  private occupancy: GridOccupancyMap;
+  private asset: LevelAsset;
+  private tileEntries = new Map<string, BuiltTileRenderEntry>();
+
+  private worldGroup = new THREE.Group();
+  private tilesGroup = new THREE.Group();
+  private decorGroup = new THREE.Group();
+  private gridHelper!: THREE.GridHelper;
+  private ghostGroup = new THREE.Group();
+  private ghostMesh: THREE.Mesh | null = null;
+  private ghostBox!: THREE.LineSegments;
+  private ghostValidMat!: THREE.MeshBasicNodeMaterial;
+  private ghostInvalidMat!: THREE.MeshBasicNodeMaterial;
+
+  // Decor shared resources
+  private decorTuftGeom!: THREE.ConeGeometry;
+  private decorPebbleGeom!: THREE.DodecahedronGeometry;
+  private decorCrystalGeom!: THREE.OctahedronGeometry;
+  private decorTuftMat!: THREE.MeshToonNodeMaterial;
+  private decorPebbleMat!: THREE.MeshToonNodeMaterial;
+  private decorCrystalMat!: THREE.MeshToonNodeMaterial;
+
+  // Player playtest rig & PhysicsWorldFacade (Sistema 3)
+  private playerRig!: ClayPlayerRig;
+  private contactShadow!: THREE.Mesh;
+  private facialController = new FacialController();
+  private analyticalBackend!: AnalyticalTilePhysicsBackend;
+  private physicsFacade!: PhysicsWorldFacade;
+  private activePhysicsBackend: PhysicsBackendId = 'analytical_tiles';
+  private rapierLoading = false;
+  private lastSubsteps = 1;
+  private benchmarkReport: RapierComparativeReport | null = null;
+  private benchmarkRunning = false;
+  private facingYaw = 0;
+  private shape: ShapeForm = 'sphere';
+  private squashY = 1;
+  private squashVel = 0;
+  private morphAnim = 1;
+  private playCamYaw = 0.25;
+  private playCamPitch = 0.42;
+  private playCamDist = 13.5;
+
+  // Build state & camera
+  private mode: BuilderMode = 'build';
+  private tool: BuilderTool = 'place';
+  private selectedTileId = 'grass_flat_1x1';
+  private rotation: QuarterTurn = 0;
+  private activeLayerY = 0;
+  private strictConnectors = true;
+  private decorEnabled = true;
+  private decorDensity = 0.7;
+  private decorSeed = 2026;
+  private decorCount = 0;
+  private lastMessage: string | null = null;
+
+  private buildTarget = new THREE.Vector3(11, 0.5, 11);
+  private buildYaw = 0.62;
+  private buildPitch = 0.68;
+  private buildDist = 26;
+
+  private hoverInfo: DevBuilderHoverInfo = {
+    cell: null,
+    canPlace: false,
+    reasons: [],
+    checkedFaces: 0,
+    occupyingTileName: null,
+  };
+
+  private input: InputState = {
+    moveX: 0,
+    moveY: 0,
+    jumpPressed: false,
+    jumpHeld: false,
+    actionPressed: false,
+    copyPressed: false,
+    crouchHeld: false,
+    cameraYawDelta: 0,
+    cameraPitchDelta: 0,
+  };
+
+  private ready = false;
+  private disposed = false;
+  private animId = 0;
+  private lastTs = 0;
+  private fpsEma = 60;
+  private emitTimer = 0;
+  private elapsed = 0;
+
+  constructor(container: HTMLElement, onSnapshot: (snap: DevBuilderSnapshot) => void) {
+    this.container = container;
+    this.onSnapshot = onSnapshot;
+    const saved = loadDevLevelFromLocalStorage();
+    this.asset = saved && saved.instances.length > 0 ? saved : createDemoShowcaseLevelAsset(this.registry);
+    this.occupancy = new GridOccupancyMap(this.asset.gridSettings.dimensions);
+    this.analyticalBackend = new AnalyticalTilePhysicsBackend(this.registry, this.geometryCache);
+    this.physicsFacade = new PhysicsWorldFacade(
+      this.analyticalBackend,
+      createInitialPhysicsPlayerState({ x: 5, y: 1.5, z: 5 }, 'sphere'),
+      { fixedDt: 1 / 120, maxFrameDt: 0.05, maxSubsteps: 8 }
+    );
+    void this.initAsync();
+  }
+
+  public getRegistry(): TileRegistry {
+    return this.registry;
+  }
+
+  public getAsset(): LevelAsset {
+    return this.asset;
+  }
+
+  private async initAsync(): Promise<void> {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xf6e6cc);
+    this.scene.fog = new THREE.Fog(0xf6e6cc, 120, 420);
+
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(54, w / h, 0.15, 750);
+
+    this.renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = true;
+
+    if (this.disposed) {
+      this.renderer.dispose();
+      return;
+    }
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.container.appendChild(this.renderer.domElement);
+
+    await this.renderer.init();
+    if (this.disposed) {
+      this.renderer.dispose();
+      return;
+    }
+
+    this.textures = createProceduralTextures(4);
+    this.tileMaterials = createTileMaterialLibrary(4);
+
+    // Illumination matching Solve-Me world
+    const hemi = new THREE.HemisphereLight(0xd6edfa, 0xd47e4e, 1.35);
+    hemi.position.set(0, 80, 0);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1cc, 1.7);
+    sun.position.set(34, 48, 26);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 160;
+    const d = 44;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0012;
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xffcb8c, 0.5);
+    rim.position.set(-25, 20, -32);
+    this.scene.add(rim);
+
+    // Base ground reference plane far below y = 0 so floating islands read clearly
+    const basePlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(400, 400),
+      new THREE.MeshBasicNodeMaterial({ color: 0xe8d5b7 })
+    );
+    basePlane.rotation.x = -Math.PI / 2;
+    basePlane.position.y = -0.02;
+    this.scene.add(basePlane);
+
+    // 32x32 grid (2m per cell = 64m x 64m)
+    this.gridHelper = new THREE.GridHelper(64, 32, 0x8b5a3c, 0xc9b394);
+    this.gridHelper.position.set(32, 0.01, 32);
+    this.scene.add(this.gridHelper);
+
+    this.worldGroup.add(this.tilesGroup, this.decorGroup);
+    this.scene.add(this.worldGroup);
+
+    // Ghost setup
+    this.ghostValidMat = new THREE.MeshBasicNodeMaterial({
+      color: 0x2ea06c,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.ghostInvalidMat = new THREE.MeshBasicNodeMaterial({
+      color: 0xd94436,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+    this.ghostBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 1, 2)),
+      new THREE.LineBasicMaterial({ color: 0x2ea06c })
+    );
+    this.ghostGroup.add(this.ghostBox);
+    this.ghostGroup.visible = false;
+    this.scene.add(this.ghostGroup);
+
+    // Decoration shared assets
+    this.decorTuftGeom = new THREE.ConeGeometry(0.11, 0.34, 5);
+    this.decorTuftGeom.translate(0, 0.17, 0);
+    this.decorPebbleGeom = new THREE.DodecahedronGeometry(0.14, 0);
+    this.decorPebbleGeom.scale(1.2, 0.7, 1.0);
+    this.decorPebbleGeom.translate(0, 0.07, 0);
+    this.decorCrystalGeom = new THREE.OctahedronGeometry(0.16, 0);
+    this.decorCrystalGeom.scale(0.8, 1.4, 0.8);
+    this.decorCrystalGeom.translate(0, 0.18, 0);
+
+    this.decorTuftMat = createAnimeToonMaterial({
+      color: 0x80bd5a,
+      gradientMap: this.textures.toonGradientTex,
+      rimColor: 0xd9f2b4,
+      rimStrength: 0.18,
+    });
+    this.decorPebbleMat = createAnimeToonMaterial({
+      color: 0x918272,
+      gradientMap: this.textures.toonGradientTex,
+      rimColor: 0xffe4c4,
+      rimStrength: 0.14,
+    });
+    this.decorCrystalMat = createAnimeToonMaterial({
+      color: 0x4e6bbf,
+      gradientMap: this.textures.toonGradientTex,
+      rimColor: 0xbcd0ff,
+      rimStrength: 0.35,
+      emissive: 0x3b59b6,
+      emissiveIntensity: 0.25,
+    });
+
+    // Player rig for playtest mode
+    this.playerRig = createClayPlayerRig(this.textures);
+    this.playerRig.root.visible = false;
+    this.scene.add(this.playerRig.root);
+
+    this.contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.1, 2.1),
+      new THREE.MeshBasicNodeMaterial({
+        map: this.textures.contactShadowTex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.5,
+      })
+    );
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.visible = false;
+    this.scene.add(this.contactShadow);
+
+    this.rebuildWorldFromAsset();
+    this.rebuildGhostGeometry();
+
+    window.addEventListener('resize', this.handleResize);
+    this.ready = true;
+    this.lastTs = performance.now();
+    this.emitSnapshot(true);
+
+    const loop = (now: number) => {
+      if (this.disposed) return;
+      const rawDt = (now - this.lastTs) / 1000;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+      this.lastTs = now;
+      if (rawDt > 0.0001) this.fpsEma += (1 / rawDt - this.fpsEma) * 0.08;
+      this.tick(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.animId = requestAnimationFrame(loop);
+    };
+    this.animId = requestAnimationFrame(loop);
+  }
+
+  private getOrBuildTileGeometry(def: TileDefinition): BuiltTileGeometry {
+    let cached = this.geometryCache.get(def.id);
+    if (!cached) {
+      cached = buildTileGeometryFromDefinition(def);
+      this.geometryCache.set(def.id, cached);
+    }
+    return cached;
+  }
+
+  private rebuildWorldFromAsset(): void {
+    for (const entry of this.tileEntries.values()) {
+      this.tilesGroup.remove(entry.mesh);
+    }
+    this.tileEntries.clear();
+    this.occupancy.clear();
+
+    const validInstances: TileInstance[] = [];
+    for (const inst of this.asset.instances) {
+      const def = this.registry.get(inst.tileId);
+      if (!def) continue;
+      if (!this.occupancy.reserve(inst.instanceId, inst.anchorCell, def.footprint, inst.rotation)) {
+        continue;
+      }
+      validInstances.push(inst);
+      const built = this.getOrBuildTileGeometry(def);
+      const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+      const mesh = new THREE.Mesh(built.geometry, mats);
+      const anchorPos = gridToWorldAnchor(inst.anchorCell, this.asset.gridSettings);
+      mesh.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+      mesh.rotation.y = quarterTurnToRadians(inst.rotation);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.tilesGroup.add(mesh);
+
+      this.tileEntries.set(inst.instanceId, { instance: inst, def, built, mesh });
+    }
+    this.asset.instances = validInstances;
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+  }
+
+  private syncPhysicsWorldFromAsset(): void {
+    this.analyticalBackend.syncFromLevelAsset(this.asset);
+    if (this.activePhysicsBackend === 'rapier_3d') {
+      void this.switchPhysicsBackend('rapier_3d');
+    }
+  }
+
+  private rebuildDecorations(): void {
+    while (this.decorGroup.children.length > 0) {
+      this.decorGroup.remove(this.decorGroup.children[0]);
+    }
+    this.decorCount = 0;
+    if (!this.decorEnabled) return;
+
+    const tufts: THREE.Matrix4[] = [];
+    const pebbles: THREE.Matrix4[] = [];
+    const crystals: THREE.Matrix4[] = [];
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    const p = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    for (const entry of this.tileEntries.values()) {
+      const worldCenter = gridToWorldAnchor(entry.instance.anchorCell, this.asset.gridSettings);
+      const surf = entry.built.evaluateSurface(0, 0);
+      const placements = generateTileDecorations({
+        seed: this.decorSeed,
+        cell: entry.instance.anchorCell,
+        tileId: entry.def.id,
+        worldCenter,
+        surfaceHeight: surf?.heightMeters ?? 0.5,
+        density: this.decorDensity,
+      });
+
+      for (const dec of placements) {
+        // Avalia altura exata no local da decoração para pousar perfeitamente na malha
+        const dx = dec.position.x - worldCenter.x;
+        const dz = dec.position.z - worldCenter.z;
+        const invRot = ((360 - entry.instance.rotation) % 360) as QuarterTurn;
+        const local = rotateXZ(dx, dz, invRot);
+        const exactSurf = entry.built.evaluateSurface(local.x, local.z);
+        const py = worldCenter.y + (exactSurf?.heightMeters ?? surf?.heightMeters ?? 0.5);
+
+        p.set(dec.position.x, py, dec.position.z);
+        q.setFromAxisAngle(yAxis, dec.rotationYRad);
+        s.setScalar(dec.scale);
+        m.compose(p, q, s);
+
+        if (dec.kind === 'grass_tuft') tufts.push(m.clone());
+        else if (dec.kind === 'pebble') pebbles.push(m.clone());
+        else crystals.push(m.clone());
+      }
+    }
+
+    const addInstanced = (geom: THREE.BufferGeometry, mat: THREE.Material, mats: THREE.Matrix4[]) => {
+      if (mats.length === 0) return;
+      const im = new THREE.InstancedMesh(geom, mat, mats.length);
+      for (let i = 0; i < mats.length; i++) im.setMatrixAt(i, mats[i]);
+      im.instanceMatrix.needsUpdate = true;
+      this.decorGroup.add(im);
+      this.decorCount += mats.length;
+    };
+
+    addInstanced(this.decorTuftGeom, this.decorTuftMat, tufts);
+    addInstanced(this.decorPebbleGeom, this.decorPebbleMat, pebbles);
+    addInstanced(this.decorCrystalGeom, this.decorCrystalMat, crystals);
+  }
+
+  private rebuildGhostGeometry(): void {
+    if (!this.ready) return;
+    if (this.ghostMesh) {
+      this.ghostGroup.remove(this.ghostMesh);
+      this.ghostMesh = null;
+    }
+    const def = this.registry.get(this.selectedTileId);
+    if (!def) return;
+    const built = this.getOrBuildTileGeometry(def);
+    this.ghostMesh = new THREE.Mesh(built.geometry, this.ghostValidMat);
+    this.ghostMesh.rotation.y = quarterTurnToRadians(this.rotation);
+    this.ghostGroup.add(this.ghostMesh);
+
+    const fp = def.footprint;
+    const cs = this.asset.gridSettings.cellSize;
+    const w = fp.x * cs.x;
+    const h = fp.y * cs.y;
+    const d = fp.z * cs.z;
+    const boxGeom = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d));
+    this.ghostBox.geometry.dispose();
+    this.ghostBox.geometry = boxGeom;
+
+    // Centraliza caixa da footprint após rotação
+    const centerLocal = rotateXZ((fp.x - 1) * cs.x * 0.5, (fp.z - 1) * cs.z * 0.5, this.rotation);
+    this.ghostBox.position.set(centerLocal.x, h * 0.5, centerLocal.z);
+    this.ghostBox.rotation.y = quarterTurnToRadians(this.rotation);
+  }
+
+  // ─── PUBLIC STUDIO CONTROLS ────────────────────────────────────────────────
+
+  public setMode(nextMode: BuilderMode): void {
+    if (this.mode === nextMode) return;
+    this.mode = nextMode;
+    if (nextMode === 'play') {
+      this.gridHelper.visible = false;
+      this.ghostGroup.visible = false;
+      this.spawnPlayerInWorld();
+      this.playerRig.root.visible = true;
+      this.contactShadow.visible = true;
+      this.lastMessage = 'Modo Jogar: WASD mover · Espaço pular/planar · 1–4 trocar forma · Tab voltar';
+    } else {
+      this.gridHelper.visible = true;
+      this.playerRig.root.visible = false;
+      this.contactShadow.visible = false;
+      this.lastMessage = 'Modo Construir: Clique esquerdo coloca · R gira · X apaga';
+    }
+    this.emitSnapshot(true);
+  }
+
+  public setTool(tool: BuilderTool): void {
+    this.tool = tool;
+    this.emitSnapshot(true);
+  }
+
+  public setSelectedTile(tileId: string): void {
+    if (!this.registry.get(tileId)) return;
+    this.selectedTileId = tileId;
+    this.tool = 'place';
+    this.rebuildGhostGeometry();
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
+  public rotateSelection(): void {
+    this.rotation = ((this.rotation + 90) % 360) as QuarterTurn;
+    this.rebuildGhostGeometry();
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
+  public setActiveLayerY(layerY: number): void {
+    const clamped = Math.max(0, Math.min(this.asset.gridSettings.dimensions.y - 2, layerY));
+    this.activeLayerY = clamped;
+    this.gridHelper.position.y = clamped * this.asset.gridSettings.cellSize.y + 0.01;
+    this.emitSnapshot(true);
+  }
+
+  public setStrictConnectors(strict: boolean): void {
+    this.strictConnectors = strict;
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
+  public setDecorOptions(enabled: boolean, density?: number, seed?: number): void {
+    this.decorEnabled = enabled;
+    if (density !== undefined) this.decorDensity = density;
+    if (seed !== undefined) this.decorSeed = seed;
+    this.rebuildDecorations();
+    this.emitSnapshot(true);
+  }
+
+  public loadDemoShowcase(): void {
+    this.asset = createDemoShowcaseLevelAsset(this.registry);
+    this.rebuildWorldFromAsset();
+    saveDevLevelToLocalStorage(this.asset);
+    if (this.mode === 'play') this.spawnPlayerInWorld();
+    this.lastMessage = `Demo carregada (${this.asset.instances.length} peças, costuras S1–S2 validadas)`;
+    this.emitSnapshot(true);
+  }
+
+  public clearAllTiles(): void {
+    this.asset = createEmptyLevelAsset(`dev_${Date.now()}`, 'Fase Dev Limpa');
+    this.rebuildWorldFromAsset();
+    saveDevLevelToLocalStorage(this.asset);
+    this.lastMessage = 'Grelha limpa. Escolhe uma peça e clica para construir!';
+    this.emitSnapshot(true);
+  }
+
+  public exportJson(): string {
+    return serializeLevelAsset(this.asset);
+  }
+
+  public importJson(rawJson: string): { ok: boolean; error?: string } {
+    try {
+      const parsed = parseLevelAsset(rawJson);
+      this.asset = parsed;
+      this.rebuildWorldFromAsset();
+      saveDevLevelToLocalStorage(this.asset);
+      if (this.mode === 'play') this.spawnPlayerInWorld();
+      this.lastMessage = `JSON importado com sucesso (${parsed.instances.length} peças)`;
+      this.emitSnapshot(true);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'JSON inválido';
+      this.lastMessage = `Erro ao importar JSON: ${msg}`;
+      this.emitSnapshot(true);
+      return { ok: false, error: msg };
+    }
+  }
+
+  public setShape(shape: ShapeForm): void {
+    this.shape = shape;
+    this.morphAnim = 0;
+    this.physicsFacade.setShape(shape);
+    this.emitSnapshot(true);
+  }
+
+  public async switchPhysicsBackend(next: 'analytical_tiles' | 'rapier_3d'): Promise<void> {
+    if (next === 'analytical_tiles') {
+      this.analyticalBackend = new AnalyticalTilePhysicsBackend(this.registry, this.geometryCache);
+      this.analyticalBackend.syncFromLevelAsset(this.asset);
+      this.physicsFacade.setBackend(this.analyticalBackend);
+      this.activePhysicsBackend = 'analytical_tiles';
+      this.rapierLoading = false;
+      this.lastMessage = 'Física ativa: Analítica Contínua (Sistema 3 · Fixed 120Hz)';
+      this.emitSnapshot(true);
+      return;
+    }
+
+    this.rapierLoading = true;
+    this.emitSnapshot(true);
+    try {
+      const rapierBackend = await RapierPrototypeBackend.createFromLevelAsset(
+        this.asset,
+        this.registry,
+        this.physicsFacade.state.pos
+      );
+      if (this.disposed) {
+        rapierBackend.dispose();
+        return;
+      }
+      rapierBackend.syncPlayerFromState(this.physicsFacade.state);
+      this.physicsFacade.setBackend(rapierBackend);
+      this.activePhysicsBackend = 'rapier_3d';
+      this.lastMessage = 'Física ativa: Protótipo Rapier 3D (Fixed 120Hz sob PhysicsWorldFacade)';
+    } catch (err) {
+      this.lastMessage = `Rapier 3D indisponível: ${err instanceof Error ? err.message : 'erro'}`;
+    } finally {
+      this.rapierLoading = false;
+      this.emitSnapshot(true);
+    }
+  }
+
+  public async runSystem3Benchmark(): Promise<void> {
+    if (this.benchmarkRunning) return;
+    this.benchmarkRunning = true;
+    this.lastMessage = 'A executar benchmark comparativo Analítico vs Rapier 3D...';
+    this.emitSnapshot(true);
+    try {
+      const report = await runRapierComparativeBenchmark(this.asset, this.registry);
+      if (!this.disposed) {
+        this.benchmarkReport = report;
+        this.lastMessage = 'Benchmark Sistema 3 concluído (Analítico vs Rapier 3D)';
+      }
+    } catch (err) {
+      this.lastMessage = `Erro no benchmark: ${err instanceof Error ? err.message : 'desconhecido'}`;
+    } finally {
+      this.benchmarkRunning = false;
+      this.emitSnapshot(true);
+    }
+  }
+
+  public clearBenchmarkReport(): void {
+    this.benchmarkReport = null;
+    this.emitSnapshot(true);
+  }
+
+  public setInput(partial: Partial<InputState>): void {
+    Object.assign(this.input, partial);
+    if (partial.cameraYawDelta) {
+      if (this.mode === 'play') this.playCamYaw += partial.cameraYawDelta;
+      else this.buildYaw += partial.cameraYawDelta;
+      this.input.cameraYawDelta = 0;
+    }
+    if (partial.cameraPitchDelta) {
+      if (this.mode === 'play') {
+        this.playCamPitch = Math.max(0.14, Math.min(1.15, this.playCamPitch + partial.cameraPitchDelta));
+      } else {
+        this.buildPitch = Math.max(0.2, Math.min(1.42, this.buildPitch + partial.cameraPitchDelta));
+      }
+      this.input.cameraPitchDelta = 0;
+    }
+  }
+
+  public orbitBuildCamera(dx: number, dy: number): void {
+    this.buildYaw -= dx * 0.0065;
+    this.buildPitch = Math.max(0.2, Math.min(1.42, this.buildPitch + dy * 0.005));
+  }
+
+  public panBuildCamera(dx: number, dy: number): void {
+    const scale = this.buildDist * 0.0018;
+    const rightX = Math.cos(this.buildYaw);
+    const rightZ = -Math.sin(this.buildYaw);
+    const fwdX = Math.sin(this.buildYaw);
+    const fwdZ = Math.cos(this.buildYaw);
+    this.buildTarget.x -= (rightX * dx - fwdX * dy) * scale;
+    this.buildTarget.z -= (rightZ * dx - fwdZ * dy) * scale;
+  }
+
+  public zoomCamera(deltaY: number): void {
+    if (this.mode === 'play') {
+      this.playCamDist = Math.max(6, Math.min(28, this.playCamDist + deltaY * 0.012));
+    } else {
+      this.buildDist = Math.max(8, Math.min(60, this.buildDist + deltaY * 0.02));
+    }
+  }
+
+  public updatePointerHover(clientX: number, clientY: number): void {
+    if (!this.ready || this.mode !== 'build') return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_ndc, this.camera);
+
+    const planeY = this.activeLayerY * this.asset.gridSettings.cellSize.y;
+    _plane.set(new THREE.Vector3(0, 1, 0), -planeY);
+    if (!_raycaster.ray.intersectPlane(_plane, _hitPt)) {
+      this.ghostGroup.visible = false;
+      this.hoverInfo = {
+        cell: null,
+        canPlace: false,
+        reasons: [],
+        checkedFaces: 0,
+        occupyingTileName: null,
+      };
+      return;
+    }
+
+    const cell = worldToGridCell({ x: _hitPt.x, y: planeY, z: _hitPt.z }, this.asset.gridSettings);
+    cell.y = this.activeLayerY;
+
+    if (!isCellInBounds(cell, this.asset.gridSettings.dimensions)) {
+      this.ghostGroup.visible = false;
+      this.hoverInfo = {
+        cell: null,
+        canPlace: false,
+        reasons: ['Fora dos limites da grelha'],
+        checkedFaces: 0,
+        occupyingTileName: null,
+      };
+      return;
+    }
+
+    this.evaluateHoverAtCell(cell);
+  }
+
+  private evaluateHoverAtCell(cell: GridOffset): void {
+    const occId = this.occupancy.getOccupantAt(cell);
+    const occName = occId ? this.tileEntries.get(occId)?.def.name ?? occId : null;
+
+    if (this.tool === 'erase') {
+      this.ghostGroup.visible = false;
+      this.hoverInfo = {
+        cell,
+        canPlace: Boolean(occId),
+        reasons: occId ? [`Clique para remover ${occName}`] : ['Célula vazia'],
+        checkedFaces: 0,
+        occupyingTileName: occName,
+      };
+      this.emitSnapshot(false);
+      return;
+    }
+
+    const check = validateTilePlacementInWorld(
+      { tileId: this.selectedTileId, anchor: cell, rotation: this.rotation },
+      this.asset.instances,
+      this.registry,
+      this.occupancy
+    );
+
+    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
+    this.ghostGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    this.ghostGroup.visible = true;
+    if (this.ghostMesh) {
+      this.ghostMesh.material = allowed ? this.ghostValidMat : this.ghostInvalidMat;
+    }
+    (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(allowed ? 0x2ea06c : 0xd94436);
+
+    this.hoverInfo = {
+      cell,
+      canPlace: allowed,
+      reasons: check.reasons,
+      checkedFaces: check.checkedFaces,
+      occupyingTileName: occName,
+    };
+    this.emitSnapshot(false);
+  }
+
+  public handlePrimaryActionAtPointer(clientX: number, clientY: number, forceErase = false): void {
+    if (!this.ready || this.mode !== 'build') return;
+    this.updatePointerHover(clientX, clientY);
+    const cell = this.hoverInfo.cell;
+    if (!cell) return;
+
+    if (forceErase || this.tool === 'erase') {
+      const occId = this.occupancy.getOccupantAt(cell);
+      if (!occId) return;
+      const entry = this.tileEntries.get(occId);
+      if (entry) {
+        this.tilesGroup.remove(entry.mesh);
+        this.tileEntries.delete(occId);
+      }
+      this.occupancy.release(occId);
+      this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== occId);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+      saveDevLevelToLocalStorage(this.asset);
+      this.lastMessage = `Removida ${entry?.def.name ?? occId}`;
+      this.evaluateHoverAtCell(cell);
+      this.emitSnapshot(true);
+      return;
+    }
+
+    const def = this.registry.get(this.selectedTileId);
+    if (!def) return;
+    const check = validateTilePlacementInWorld(
+      { tileId: def.id, anchor: cell, rotation: this.rotation },
+      this.asset.instances,
+      this.registry,
+      this.occupancy
+    );
+
+    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    if (!allowed) {
+      this.lastMessage = `Bloqueado: ${check.reasons[0] ?? 'Incompatível'}`;
+      this.emitSnapshot(true);
+      return;
+    }
+
+    const instanceId = `tile_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
+    this.occupancy.reserve(instanceId, cell, def.footprint, this.rotation);
+    const inst: TileInstance = {
+      instanceId,
+      tileId: def.id,
+      anchorCell: { ...cell },
+      rotation: this.rotation,
+      variantId: 'base',
+      locked: false,
+      origin: 'manual',
+    };
+    this.asset.instances.push(inst);
+
+    const built = this.getOrBuildTileGeometry(def);
+    const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+    const mesh = new THREE.Mesh(built.geometry, mats);
+    const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
+    mesh.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    mesh.rotation.y = quarterTurnToRadians(this.rotation);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.tilesGroup.add(mesh);
+    this.tileEntries.set(instanceId, { instance: inst, def, built, mesh });
+
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    saveDevLevelToLocalStorage(this.asset);
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°`;
+    this.evaluateHoverAtCell(cell);
+    this.emitSnapshot(true);
+  }
+
+  // ─── PLAYTEST TRAVERSAL (SISTEMA 3: PHYSICS WORLD FACADE + FIXED TIMESTEP) ──
+
+  public spawnPlayerInWorld(): void {
+    const checkpoint =
+      Array.from(this.tileEntries.values()).find((e) => e.def.id === 'gameplay_checkpoint_pad_1x1') ??
+      Array.from(this.tileEntries.values()).find((e) => e.def.collision.walkable);
+
+    let spawnPos = { x: 5, y: 2, z: 5 };
+    if (checkpoint) {
+      const anchor = gridToWorldAnchor(checkpoint.instance.anchorCell, this.asset.gridSettings);
+      const surf = checkpoint.built.evaluateSurface(0, 0);
+      spawnPos = {
+        x: anchor.x,
+        y: anchor.y + (surf?.heightMeters ?? 0.5) + 0.3,
+        z: anchor.z,
+      };
+    }
+    this.physicsFacade.resetState(spawnPos, this.shape);
+    if (this.activePhysicsBackend === 'rapier_3d') {
+      void this.switchPhysicsBackend('rapier_3d');
+    }
+  }
+
+  private tick(dt: number): void {
+    this.elapsed += dt;
+
+    if (this.mode === 'build') {
+      const panSpeed = 18 * dt;
+      if (Math.abs(this.input.moveX) > 0.05 || Math.abs(this.input.moveY) > 0.05) {
+        const rightX = Math.cos(this.buildYaw);
+        const rightZ = -Math.sin(this.buildYaw);
+        const fwdX = -Math.sin(this.buildYaw);
+        const fwdZ = -Math.cos(this.buildYaw);
+        this.buildTarget.x += (rightX * this.input.moveX + fwdX * this.input.moveY) * panSpeed;
+        this.buildTarget.z += (rightZ * this.input.moveX + fwdZ * this.input.moveY) * panSpeed;
+      }
+
+      const cosP = Math.cos(this.buildPitch);
+      const sinP = Math.sin(this.buildPitch);
+      this.camera.position.set(
+        this.buildTarget.x + Math.sin(this.buildYaw) * cosP * this.buildDist,
+        this.buildTarget.y + sinP * this.buildDist,
+        this.buildTarget.z + Math.cos(this.buildYaw) * cosP * this.buildDist
+      );
+      this.camera.lookAt(this.buildTarget);
+    } else {
+      this.updatePlayPhysics(dt);
+    }
+
+    this.emitTimer += dt;
+    if (this.emitTimer >= 0.08) {
+      this.emitTimer = 0;
+      this.emitSnapshot(false);
+    }
+  }
+
+  private updatePlayPhysics(dt: number): void {
+    const fwdX = -Math.sin(this.playCamYaw);
+    const fwdZ = -Math.cos(this.playCamYaw);
+    const rightX = Math.cos(this.playCamYaw);
+    const rightZ = -Math.sin(this.playCamYaw);
+
+    let ix = rightX * this.input.moveX + fwdX * this.input.moveY;
+    let iz = rightZ * this.input.moveX + fwdZ * this.input.moveY;
+    const ilen = Math.hypot(ix, iz);
+    if (ilen > 1) {
+      ix /= ilen;
+      iz /= ilen;
+    }
+
+    const stepResult = this.physicsFacade.stepFrame(dt, {
+      moveWorldX: ix,
+      moveWorldZ: iz,
+      jumpPressed: this.input.jumpPressed,
+      jumpHeld: this.input.jumpHeld,
+      actionPressed: this.input.actionPressed,
+      crouchHeld: this.input.crouchHeld,
+    });
+    this.input.jumpPressed = false;
+    this.input.actionPressed = false;
+    this.lastSubsteps = stepResult.stepsExecuted;
+
+    const pState = this.physicsFacade.state;
+    if (pState.pos.y < -10) {
+      this.spawnPlayerInWorld();
+    }
+
+    if (pState.justJumped) this.squashY = 1.24;
+    if (pState.justLanded) this.squashY = this.shape === 'cube' ? 0.62 : 0.74;
+
+    const springF = (1 - this.squashY) * 140 - this.squashVel * 14;
+    this.squashVel += springF * dt;
+    this.squashY += this.squashVel * dt;
+    this.morphAnim = Math.min(1, this.morphAnim + dt * 6);
+    this.facingYaw = pState.facingYaw;
+
+    const horizSpeed = Math.hypot(pState.vel.x, pState.vel.z);
+    this.playerRig.setActiveForm(this.shape, this.morphAnim);
+    this.playerRig.root.position.set(pState.pos.x, pState.pos.y, pState.pos.z);
+    this.playerRig.root.rotation.y = this.facingYaw;
+    const invSq = 1 / Math.sqrt(Math.max(0.5, this.squashY));
+    this.playerRig.bodyHolder.scale.set(invSq, this.squashY, invSq);
+    this.playerRig.sphereRollPivot.rotation.x = this.shape === 'sphere' ? pState.rollAngle : 0;
+    this.playerRig.glideRing.visible = pState.isGliding;
+
+    this.playerRig.updateExpression(
+      this.facialController.update(
+        {
+          dt,
+          time: this.elapsed,
+          hearts: 3,
+          maxHearts: 3,
+          grounded: pState.grounded,
+          velY: pState.vel.y,
+          horizSpeed,
+          isPushingBlock: pState.isPushingBlock,
+          isWallWalking: pState.isWallWalking,
+          isStomping: pState.isStomping,
+          isGliding: pState.isGliding,
+          hurtCooldown: 0,
+          happyBurstTimer: 0,
+          jumpStartTimer: !pState.grounded && pState.vel.y > 5 ? 0.1 : 0,
+          landTimer: pState.justLanded ? 0.1 : 0,
+          idleTimer: 0,
+          tiredTimer: 0,
+          exertion: 0,
+          threatKind: null,
+          nearCliffEdge: false,
+          gazeTargetX: 0,
+          gazeTargetY: 0,
+        },
+        this.squashY
+      )
+    );
+
+    const floorHit = this.analyticalBackend.sampleWalkableSurface(
+      pState.pos.x,
+      pState.pos.y + 0.25,
+      pState.pos.z,
+      4.0
+    );
+    const shadowY = floorHit ? floorHit.height + 0.03 : pState.pos.y - 1.5;
+    this.contactShadow.position.set(pState.pos.x, shadowY, pState.pos.z);
+    this.contactShadow.visible = Boolean(floorHit);
+
+    const cosP = Math.cos(this.playCamPitch);
+    const sinP = Math.sin(this.playCamPitch);
+    this.camera.position.set(
+      pState.pos.x + Math.sin(this.playCamYaw) * cosP * this.playCamDist,
+      pState.pos.y + 1.1 + sinP * this.playCamDist,
+      pState.pos.z + Math.cos(this.playCamYaw) * cosP * this.playCamDist
+    );
+    this.camera.lookAt(pState.pos.x, pState.pos.y + 1.0, pState.pos.z);
+  }
+
+  private emitSnapshot(force: boolean): void {
+    if (!force && !this.ready) return;
+    const pState = this.physicsFacade.state;
+    this.onSnapshot({
+      mode: this.mode,
+      tool: this.tool,
+      selectedTileId: this.selectedTileId,
+      rotation: this.rotation,
+      activeLayerY: this.activeLayerY,
+      strictConnectors: this.strictConnectors,
+      decorEnabled: this.decorEnabled,
+      decorDensity: this.decorDensity,
+      decorSeed: this.decorSeed,
+      decorCount: this.decorCount,
+      tileCount: this.asset.instances.length,
+      occupiedCells: this.occupancy.occupiedCellCount,
+      fps: Math.round(this.fpsEma),
+      hover: this.hoverInfo,
+      playState: {
+        shape: this.shape,
+        speed: Math.hypot(pState.vel.x, pState.vel.z),
+        angularSpeed: pState.angularSpeed,
+        y: pState.pos.y,
+        grounded: pState.grounded,
+        isWallWalking: pState.isWallWalking,
+        isGliding: pState.isGliding,
+        surfaceName: pState.surfaceLabel,
+        slopeDegrees: pState.slopeDegrees,
+        physicsBackend: this.activePhysicsBackend,
+        lastSubsteps: this.lastSubsteps,
+        rapierLoading: this.rapierLoading,
+      },
+      benchmarkReport: this.benchmarkReport,
+      benchmarkRunning: this.benchmarkRunning,
+      lastMessage: this.lastMessage,
+    });
+  }
+
+  private handleResize = (): void => {
+    if (!this.renderer || !this.camera || this.disposed) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.animId);
+    window.removeEventListener('resize', this.handleResize);
+
+    this.physicsFacade?.dispose();
+    for (const g of this.geometryCache.values()) {
+      g.geometry.dispose();
+    }
+    this.geometryCache.clear();
+    this.ghostBox?.geometry.dispose();
+    this.ghostValidMat?.dispose();
+    this.ghostInvalidMat?.dispose();
+    this.decorTuftGeom?.dispose();
+    this.decorPebbleGeom?.dispose();
+    this.decorCrystalGeom?.dispose();
+    this.decorTuftMat?.dispose();
+    this.decorPebbleMat?.dispose();
+    this.decorCrystalMat?.dispose();
+    this.playerRig?.dispose();
+    this.tileMaterials?.dispose();
+    this.textures?.dispose();
+    if (this.renderer) {
+      this.renderer.domElement?.remove();
+      this.renderer.dispose();
+    }
+  }
+}
