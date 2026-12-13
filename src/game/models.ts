@@ -386,10 +386,30 @@ export interface EnemyVisual {
   eyeL: THREE.Mesh;
   eyeR: THREE.Mesh;
   body: THREE.Object3D;
+  alertMark: THREE.Group;
 }
 
 export function createEnemyMesh(kind: EnemyKind, textures: ProceduralTextureSet): EnemyVisual {
   const group = new THREE.Group();
+
+  // Anime alert mark "!" shown above the enemy while it chases the player
+  const alertMark = new THREE.Group();
+  const alertMat = createAnimeToonMaterial({
+    color: 0xe63946,
+    gradientMap: textures.toonGradientTex,
+    rimColor: 0xffd2cc,
+    rimStrength: 0.3,
+  });
+  const alertStem = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.16), alertMat);
+  alertStem.position.y = 0.12;
+  addAnimeOutline(alertStem, 1.12, 0x1c1410);
+  const alertDot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.17, 0.17), alertMat);
+  alertDot.position.y = -0.26;
+  addAnimeOutline(alertDot, 1.14, 0x1c1410);
+  alertMark.add(alertStem, alertDot);
+  alertMark.position.y = 2.15;
+  alertMark.visible = false;
+  group.add(alertMark);
 
   if (kind === 'cube_sentinel') {
     const stoneMat = createAnimeToonMaterial({
@@ -430,7 +450,7 @@ export function createEnemyMesh(kind: EnemyKind, textures: ProceduralTextureSet)
     eyeR.position.x = 0.32;
 
     group.add(body, rimTop, rimBot, visor, eyeL, eyeR);
-    return { group, eyeL, eyeR, body };
+    return { group, eyeL, eyeR, body, alertMark };
   }
 
   if (kind === 'pyramid_hopper') {
@@ -472,7 +492,7 @@ export function createEnemyMesh(kind: EnemyKind, textures: ProceduralTextureSet)
     eyeR.position.x = 0.21;
 
     group.add(body, collar, eyeL, eyeR);
-    return { group, eyeL, eyeR, body };
+    return { group, eyeL, eyeR, body, alertMark };
   }
 
   // rolling_orb
@@ -508,58 +528,125 @@ export function createEnemyMesh(kind: EnemyKind, textures: ProceduralTextureSet)
   body.add(eyeL, eyeR);
 
   group.add(body);
-  return { group, eyeL, eyeR, body };
+  return { group, eyeL, eyeR, body, alertMark };
 }
 
+/**
+ * Spike hazard — approved concept art: warm light-grey stone slab (or
+ * full-height column) with yellow/black hazard-stripe sides, rows of
+ * razor-sharp PBR chrome needles (PMREM env reflections + forged streak
+ * roughness) and twinkling anime star glints billboarded on the tips.
+ *
+ * Coordinate contract: cluster origin sits at `SpikeHazard.y` = spike base.
+ *  - platH >= 0.5 → column body hangs from y-platH up to y (platform top).
+ *  - platH <  0.5 → floor plate: body from y-0.06 to y+0.10 (top above the
+ *    floor to avoid z-fighting; needles emerge right from the ground).
+ */
 export function createSpikeCluster(
   w: number,
   d: number,
   countX: number,
   countZ: number,
-  textures: ProceduralTextureSet
+  textures: ProceduralTextureSet,
+  envMap?: THREE.Texture | null,
+  platH = 0.16
 ): THREE.Group {
   const grp = new THREE.Group();
-  const baseMat = createAnimeToonMaterial({
-    color: 0x5c3d2e,
+  const isColumn = platH >= 0.5;
+  const bodyTop = isColumn ? 0 : 0.1;
+  const bodyBottom = isColumn ? -platH : -0.06;
+  const bodyH = bodyTop - bodyBottom;
+
+  // Hazard-stripe body (SINGLE material — WebGPU material arrays freeze the renderer)
+  const bodyMat = createAnimeToonMaterial({
+    color: 0xffffff,
     gradientMap: textures.toonGradientTex,
-    rimColor: 0xe6a87c,
+    map: textures.hazardStripeTex,
+    rimColor: 0xffe8b0,
     rimStrength: 0.14,
   });
-  const spikeMat = createAnimeToonMaterial({
-    color: 0x241e1c,
-    gradientMap: textures.toonGradientTex,
-    rimColor: 0xff9f80,
-    rimStrength: 0.22,
-  });
-  const tipMat = createAnimeToonMaterial({
-    color: 0xd94832,
-    gradientMap: textures.toonGradientTex,
-    rimColor: 0xffccb8,
-    rimStrength: 0.25,
-  });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, bodyH, d), bodyMat);
+  body.position.y = bodyBottom + bodyH / 2;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  addAnimeOutline(body, 1.015, 0x261d17);
+  grp.add(body);
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), baseMat);
-  base.position.y = 0.08;
-  base.receiveShadow = true;
-  addAnimeOutline(base, 1.03, 0x1a1412);
-  grp.add(base);
+  // Stone top cap — overhangs the body 3cm so faces never go coplanar
+  const capMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    gradientMap: textures.toonGradientTex,
+    map: textures.spikeStoneTex,
+    rimColor: 0xfff4dd,
+    rimStrength: 0.2,
+  });
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.09, d + 0.06), capMat);
+  cap.position.y = bodyTop - 0.03; // spans bodyTop-0.075 … bodyTop+0.015
+  cap.castShadow = true;
+  cap.receiveShadow = true;
+  grp.add(cap);
+
+  // Razor needle: flared base → long concave taper → mirror tip
+  const profile = [
+    new THREE.Vector2(0.0001, 0),
+    new THREE.Vector2(0.13, 0),
+    new THREE.Vector2(0.117, 0.05),
+    new THREE.Vector2(0.087, 0.27),
+    new THREE.Vector2(0.055, 0.56),
+    new THREE.Vector2(0.03, 0.83),
+    new THREE.Vector2(0.013, 0.96),
+    new THREE.Vector2(0.0001, 1.0),
+  ];
+  const needleGeo = new THREE.LatheGeometry(profile, 14);
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xeef3fa,
+    metalness: 1.0,
+    roughness: 0.16,
+    roughnessMap: textures.spikeRoughTex,
+    envMap: envMap ?? null,
+    envMapIntensity: 1.35,
+  });
 
   const stepX = w / Math.max(1, countX);
   const stepZ = d / Math.max(1, countZ);
-  const coneGeo = new THREE.ConeGeometry(Math.min(stepX, stepZ) * 0.32, 0.78, 6);
-  const tipGeo = new THREE.ConeGeometry(Math.min(stepX, stepZ) * 0.13, 0.24, 6);
+  const tipKeys = new Set(
+    [
+      [0, 0],
+      [countX - 1, 0],
+      [0, countZ - 1],
+      [countX - 1, countZ - 1],
+      [Math.floor((countX - 1) / 2), Math.floor((countZ - 1) / 2)],
+    ].map(([gx, gz]) => `${Math.max(0, Math.min(gx, countX - 1))},${Math.max(0, Math.min(gz, countZ - 1))}`)
+  );
 
   for (let ix = 0; ix < countX; ix++) {
     for (let iz = 0; iz < countZ; iz++) {
       const px = -w / 2 + stepX * (ix + 0.5);
       const pz = -d / 2 + stepZ * (iz + 0.5);
-      const spike = new THREE.Mesh(coneGeo, spikeMat);
-      spike.position.set(px, 0.52, pz);
-      spike.castShadow = true;
-      addAnimeOutline(spike, 1.07, 0x14100e);
-      const tip = new THREE.Mesh(tipGeo, tipMat);
-      tip.position.set(px, 0.82, pz);
-      grp.add(spike, tip);
+      const h = 0.96 + ((ix * 7 + iz * 13) % 5) * 0.045;
+      const needle = new THREE.Mesh(needleGeo, chromeMat);
+      needle.position.set(px, bodyTop, pz);
+      needle.scale.y = h;
+      needle.castShadow = true;
+      grp.add(needle);
+
+      if (tipKeys.has(`${ix},${iz}`)) {
+        const glint = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.5, 0.5),
+          new THREE.MeshBasicMaterial({
+            map: textures.glintStarTex,
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        glint.position.set(px, bodyTop + h + 0.12, pz);
+        glint.renderOrder = 5;
+        glint.userData.glint = true;
+        grp.add(glint);
+      }
     }
   }
   return grp;
@@ -721,6 +808,139 @@ export function createResonanceCrystal(textures: ProceduralTextureSet): {
 
   group.add(base, core, ring);
   return { group, core, ring };
+}
+
+/** Cut-out silhouette path for a shape socket (the "hole" of the sorter). */
+function buildShapePath(shape: ShapeForm, size: number): THREE.Shape {
+  if (shape === 'sphere') {
+    const s = new THREE.Shape();
+    s.absarc(0, 0, size / 2, 0, Math.PI * 2, false);
+    return s;
+  }
+  if (shape === 'cube') return createRoundedSquareShape(size, size * 0.1);
+  if (shape === 'triangle') return createTriangleShape(size, size * 1.05);
+  return createStarShape(size / 2, size * 0.26, 5);
+}
+
+/**
+ * Shape-sorter WALL HOLE ("quebra-cabeça de encaixe"): a REAL cut-out hole
+ * through a stone wall — a REAL shaped tunnel (0.6 deep) with a dark back
+ * wall, so you see into the cavity. Encaixe perfeito:
+ * the opening = the shape's visual size + 0.5 clearance, so the matching
+ * shape fits through snugly. The matching shape physically inserts into the
+ * hole like a key (insertion cinematic in GameEngine); wrong shapes bump
+ * into the wall and get rejected.
+ */
+export function createShapeSocket(
+  shape: ShapeForm,
+  textures: ProceduralTextureSet
+): { group: THREE.Group; wallMesh: THREE.Mesh; silhouette: THREE.Mesh; emblem: THREE.Group } {
+  const spec = SHAPE_SPECS[shape];
+  const group = new THREE.Group();
+
+  // Encaixe perfeito: opening = visual size + 0.5 of clearance
+  const VISUAL_SIZE: Record<ShapeForm, number> = {
+    sphere: 1.36,
+    cube: 1.16,
+    triangle: 1.42,
+    star: 1.68,
+  };
+  const size = VISUAL_SIZE[shape] + 0.5;
+
+  const stoneMat = createAnimeToonMaterial({
+    color: 0xcbb89a,
+    gradientMap: textures.toonGradientTex,
+    rimColor: 0xfff0d4,
+    rimStrength: 0.18,
+  });
+  const trimMat = createAnimeToonMaterial({
+    color: 0xffffff,
+    gradientMap: textures.toonGradientTex,
+    map: textures.samakakaTrimTex,
+    rimColor: 0xe5a93c,
+    rimStrength: 0.2,
+  });
+  const glowMat = createAnimeToonMaterial({
+    color: spec.colorNum,
+    gradientMap: textures.toonGradientTex,
+    emissive: spec.colorNum,
+    emissiveIntensity: 0.5,
+    rimColor: 0xffffff,
+    rimStrength: 0.35,
+  });
+
+  // ── The real hole: a wall slab with the shape CUT OUT of it
+  const W = 3.4;
+  const H = 3.4;
+  const r = 0.2;
+  const outer = new THREE.Shape();
+  outer.moveTo(-W / 2 + r, -H / 2);
+  outer.lineTo(W / 2 - r, -H / 2);
+  outer.quadraticCurveTo(W / 2, -H / 2, W / 2, -H / 2 + r);
+  outer.lineTo(W / 2, H / 2 - r);
+  outer.quadraticCurveTo(W / 2, H / 2, W / 2 - r, H / 2);
+  outer.lineTo(-W / 2 + r, H / 2);
+  outer.quadraticCurveTo(-W / 2, H / 2, -W / 2, H / 2 - r);
+  outer.lineTo(-W / 2, -H / 2 + r);
+  outer.quadraticCurveTo(-W / 2, -H / 2, -W / 2 + r, -H / 2);
+  outer.holes.push(buildShapePath(shape, size));
+  // Single material only: material ARRAYS (geometry groups) broke rendering
+  // under WebGPU (hole appeared open through both faces / game stalls).
+  // No inverted-hull outline either — hulls around holes caused black patches.
+  const wallGeo = new THREE.ExtrudeGeometry(outer, { depth: 0.6, bevelEnabled: false });
+  wallGeo.translate(0, 0, -0.3); // center the 0.6-deep slab on z = 0
+  const wallMesh = new THREE.Mesh(wallGeo, stoneMat);
+  wallMesh.castShadow = true;
+  wallMesh.receiveShadow = true;
+
+  // Dark back wall of the cavity — closes the shaped tunnel (depth = 0.6)
+  const backCap = new THREE.Mesh(
+    new THREE.ShapeGeometry(buildShapePath(shape, size)),
+    // DoubleSide: visible from BOTH faces so the hole never looks see-through
+    new THREE.MeshBasicNodeMaterial({ color: 0x14100c, side: THREE.DoubleSide })
+  );
+  backCap.position.z = -0.295; // just inside the back face (avoids z-fighting)
+
+  // Glowing rim framing the opening (locks gold when the key turns)
+  const rimShape = buildShapePath(shape, size + 0.26);
+  rimShape.holes.push(buildShapePath(shape, size));
+  const silhouette = new THREE.Mesh(new THREE.ShapeGeometry(rimShape), glowMat);
+  silhouette.position.z = 0.31;
+
+  // Samakaka trim cap
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.36, 0.62), trimMat);
+  cap.position.y = 1.86;
+  addAnimeOutline(cap, 1.04, 0x261d17);
+
+  // Floating mini-shape emblem: shows WHICH form fits this hole
+  const emblem = new THREE.Group();
+  const emblemMat = makeToonClay(spec.colorNum, textures, 0xfff1cc, 0.32);
+  let emblemMesh: THREE.Mesh;
+  if (shape === 'sphere') {
+    emblemMesh = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), emblemMat);
+  } else if (shape === 'cube') {
+    emblemMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), emblemMat);
+  } else if (shape === 'triangle') {
+    emblemMesh = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.56, 4), emblemMat);
+    emblemMesh.rotation.y = Math.PI / 4;
+  } else {
+    const sg = new THREE.ExtrudeGeometry(createStarShape(0.34, 0.17, 5), {
+      depth: 0.16,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.04,
+      bevelSegments: 2,
+    });
+    sg.center();
+    emblemMesh = new THREE.Mesh(sg, emblemMat);
+  }
+  emblemMesh.castShadow = true;
+  addAnimeOutline(emblemMesh, 1.09, 0x1d1613);
+  emblem.add(emblemMesh);
+  emblem.position.set(0, 2.15, 0.55);
+
+  group.add(wallMesh, backCap, silhouette, cap, emblem);
+  return { group, wallMesh, silhouette, emblem };
 }
 
 export function createExitPortal(textures: ProceduralTextureSet): {

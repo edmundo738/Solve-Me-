@@ -16,6 +16,11 @@ export interface ProceduralTextureSet {
   climbStripeTex: THREE.CanvasTexture;
   toonGradientTex: THREE.DataTexture;
   samakakaTrimTex: THREE.CanvasTexture;
+  hazardStripeTex: THREE.CanvasTexture;
+  spikeStoneTex: THREE.CanvasTexture;
+  spikeRoughTex: THREE.CanvasTexture;
+  glintStarTex: THREE.CanvasTexture;
+  spikeEnvEquirect: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -259,6 +264,145 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   samakakaTrimTex.repeat.set(2, 1);
   samakakaTrimTex.anisotropy = maxAnisotropy;
 
+  // 6. Hazard stripes (yellow/black warning) — spike platform sides
+  const hazCanvas = document.createElement('canvas');
+  hazCanvas.width = 512;
+  hazCanvas.height = 512;
+  const hCtx = hazCanvas.getContext('2d')!;
+  hCtx.fillStyle = '#17130E';
+  hCtx.fillRect(0, 0, 512, 512);
+  hCtx.save();
+  hCtx.translate(256, 256);
+  hCtx.rotate(Math.PI / 4);
+  hCtx.fillStyle = '#F5C518';
+  for (let x = -512; x < 512; x += 128) {
+    hCtx.fillRect(x, -512, 64, 1024);
+  }
+  hCtx.restore();
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 97) % 512;
+    const y = (i * 61) % 512;
+    hCtx.fillStyle = i % 3 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.10)';
+    hCtx.fillRect(x, y, 3, 2);
+  }
+  const hazardStripeTex = new THREE.CanvasTexture(hazCanvas);
+  hazardStripeTex.colorSpace = THREE.SRGBColorSpace;
+  hazardStripeTex.wrapS = THREE.RepeatWrapping;
+  hazardStripeTex.wrapT = THREE.RepeatWrapping;
+  hazardStripeTex.anisotropy = maxAnisotropy;
+
+  // 7. Warm light-grey speckled stone — spike platform top cap
+  const stCanvas = document.createElement('canvas');
+  stCanvas.width = 512;
+  stCanvas.height = 512;
+  const stCtx = stCanvas.getContext('2d')!;
+  stCtx.fillStyle = '#C9C0B2';
+  stCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 2600; i++) {
+    const x = (i * 131) % 512;
+    const y = (i * 79) % 512;
+    stCtx.fillStyle = i % 2 === 0 ? 'rgba(146,137,124,0.35)' : 'rgba(238,232,220,0.35)';
+    stCtx.fillRect(x, y, 3, 3);
+  }
+  stCtx.strokeStyle = 'rgba(110,101,90,0.4)';
+  stCtx.lineWidth = 2;
+  for (let c = 0; c < 5; c++) {
+    stCtx.beginPath();
+    let cx = (c * 173) % 512;
+    let cy = (c * 211) % 512;
+    stCtx.moveTo(cx, cy);
+    for (let k = 0; k < 6; k++) {
+      cx += ((c * 37 + k * 53) % 90) - 45;
+      cy += ((c * 61 + k * 29) % 90) - 45;
+      stCtx.lineTo(cx, cy);
+    }
+    stCtx.stroke();
+  }
+  const sGrad = stCtx.createRadialGradient(256, 256, 160, 256, 256, 362);
+  sGrad.addColorStop(0, 'rgba(84,76,66,0)');
+  sGrad.addColorStop(1, 'rgba(84,76,66,0.4)');
+  stCtx.fillStyle = sGrad;
+  stCtx.fillRect(0, 0, 512, 512);
+  const spikeStoneTex = new THREE.CanvasTexture(stCanvas);
+  spikeStoneTex.colorSpace = THREE.SRGBColorSpace;
+  spikeStoneTex.anisotropy = maxAnisotropy;
+
+  // 8. Polished-forged vertical streaks (roughness map — LINEAR, no colorSpace)
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = 128;
+  rCanvas.height = 128;
+  const rCtx = rCanvas.getContext('2d')!;
+  rCtx.fillStyle = 'rgb(120,120,120)';
+  rCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 41) % 128;
+    const g = 70 + ((i * 97) % 120);
+    rCtx.fillStyle = `rgba(${g},${g},${g},0.5)`;
+    rCtx.fillRect(x, 0, 1 + (i % 2), 128);
+  }
+  const spikeRoughTex = new THREE.CanvasTexture(rCanvas);
+  spikeRoughTex.wrapS = THREE.RepeatWrapping;
+  spikeRoughTex.wrapT = THREE.RepeatWrapping;
+
+  // 9. Anime 4-point star glint (additive billboard on spike tips)
+  const glCanvas = document.createElement('canvas');
+  glCanvas.width = 128;
+  glCanvas.height = 128;
+  const gCtx = glCanvas.getContext('2d')!;
+  gCtx.clearRect(0, 0, 128, 128);
+  const arm = (len: number, wide: number) => {
+    const grad = gCtx.createLinearGradient(64, 64, 64, 64 - len);
+    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    gCtx.fillStyle = grad;
+    gCtx.beginPath();
+    gCtx.moveTo(64 - wide, 64);
+    gCtx.lineTo(64, 64 - len);
+    gCtx.lineTo(64 + wide, 64);
+    gCtx.closePath();
+    gCtx.fill();
+  };
+  for (let r = 0; r < 4; r++) {
+    gCtx.save();
+    gCtx.translate(64, 64);
+    gCtx.rotate((r * Math.PI) / 2);
+    gCtx.translate(-64, -64);
+    arm(60, 7);
+    gCtx.restore();
+  }
+  const glow = gCtx.createRadialGradient(64, 64, 2, 64, 64, 30);
+  glow.addColorStop(0, 'rgba(255,255,255,0.95)');
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  gCtx.fillStyle = glow;
+  gCtx.beginPath();
+  gCtx.arc(64, 64, 30, 0, Math.PI * 2);
+  gCtx.fill();
+  const glintStarTex = new THREE.CanvasTexture(glCanvas);
+  glintStarTex.colorSpace = THREE.SRGBColorSpace;
+
+  // 10. Warm equirect environment for the chrome needles (PMREM'd by the engine)
+  const envCanvas = document.createElement('canvas');
+  envCanvas.width = 512;
+  envCanvas.height = 256;
+  const eCtx = envCanvas.getContext('2d')!;
+  const skyGrad = eCtx.createLinearGradient(0, 0, 0, 256);
+  skyGrad.addColorStop(0, '#FFF9EC');
+  skyGrad.addColorStop(0.45, '#F6E6CC');
+  skyGrad.addColorStop(0.62, '#E4C9A4');
+  skyGrad.addColorStop(1, '#A98A62');
+  eCtx.fillStyle = skyGrad;
+  eCtx.fillRect(0, 0, 512, 256);
+  const sunGrad = eCtx.createRadialGradient(150, 52, 4, 150, 52, 70);
+  sunGrad.addColorStop(0, '#FFFFFF');
+  sunGrad.addColorStop(0.35, '#FFF3D0');
+  sunGrad.addColorStop(1, 'rgba(255,243,208,0)');
+  eCtx.fillStyle = sunGrad;
+  eCtx.fillRect(0, 0, 512, 256);
+  const spikeEnvEquirect = new THREE.CanvasTexture(envCanvas);
+  spikeEnvEquirect.colorSpace = THREE.SRGBColorSpace;
+  spikeEnvEquirect.mapping = THREE.EquirectangularReflectionMapping;
+  spikeEnvEquirect.anisotropy = maxAnisotropy;
+
   return {
     floorGridTex,
     clayBumpTex,
@@ -266,6 +410,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     climbStripeTex,
     toonGradientTex,
     samakakaTrimTex,
+    hazardStripeTex,
+    spikeStoneTex,
+    spikeRoughTex,
+    glintStarTex,
+    spikeEnvEquirect,
     dispose: () => {
       floorGridTex.dispose();
       clayBumpTex.dispose();
@@ -273,6 +422,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       climbStripeTex.dispose();
       toonGradientTex.dispose();
       samakakaTrimTex.dispose();
+      hazardStripeTex.dispose();
+      spikeStoneTex.dispose();
+      spikeRoughTex.dispose();
+      glintStarTex.dispose();
+      spikeEnvEquirect.dispose();
     },
   };
 }

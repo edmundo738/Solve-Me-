@@ -4,15 +4,18 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
 import { TouchControls } from './components/TouchControls';
 import { soundEngine } from './game/audio';
 import { GameEngine } from './game/GameEngine';
+import { ROOMS } from './game/levels';
+import { subscribeDebug } from './game/debugEvents';
 import type { GameHudState, RoomId, ShapeForm } from './game/types';
 
 const INITIAL_HUD: GameHudState = {
-  roomId: 'room1_1km2',
-  roomTitle: 'Sala 01 · Câmara de 1 km²',
+  roomId: 'room0_vazio',
+  roomTitle: 'Sala Vazia · Testes',
   shape: 'sphere',
   unlockedShapes: ['sphere', 'cube', 'triangle', 'star'],
   perspective: 'adventure3d',
@@ -20,7 +23,7 @@ const INITIAL_HUD: GameHudState = {
   hearts: 3,
   maxHearts: 3,
   puzzlesSolved: 0,
-  puzzlesTotal: 2,
+  puzzlesTotal: 4,
   sparksCollected: 0,
   sparksTotal: 8,
   playerPos: { x: 0, y: 0.6, z: 22 },
@@ -30,6 +33,7 @@ const INITIAL_HUD: GameHudState = {
   contextPrompt: null,
   nearbyCopyTarget: null,
   portalUnlocked: false,
+  secretDoorOpen: false,
   roomCompletedBanner: false,
 };
 
@@ -38,14 +42,23 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
 
   const [hud, setHud] = useState<GameHudState>(INITIAL_HUD);
+  const [telemetry, setTelemetry] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeDebug((entry) => {
+      if (entry.msg.startsWith('📷')) setTelemetry(entry.msg);
+    });
+  }, []);
   const [muted, setMuted] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [showDev, setShowDev] = useState(false);
 
   const keysRef = useRef<Set<string>>(new Set());
   const touchMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragOrbitRef = useRef<{ active: boolean; lastX: number; pointerId: number | null }>({
+  const dragOrbitRef = useRef<{ active: boolean; lastX: number; lastY: number; pointerId: number | null }>({
     active: false,
     lastX: 0,
+    lastY: 0,
     pointerId: null,
   });
 
@@ -76,6 +89,12 @@ export default function App() {
     });
     engineRef.current = engine;
 
+    // Dev conveniences: ?room=room3_secret&debug=1
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get('room');
+    if (roomParam && roomParam in ROOMS) engine.loadRoom(roomParam as RoomId);
+    if (params.get('debug') === '1') setShowDev(true);
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const code = e.code;
@@ -100,6 +119,14 @@ export default function App() {
         engine.setShape('triangle');
       } else if (code === 'Digit4') {
         engine.setShape('star');
+      } else if (code === 'Backquote') {
+        e.preventDefault();
+        setShowDev((v) => !v);
+      } else if (code === 'Escape') {
+        setShowDev(false);
+        setShowGuide(false);
+      } else if (code === 'ControlLeft' || code === 'ControlRight') {
+        engine.setInput({ crouchHeld: true });
       } else if (code === 'KeyQ') {
         engine.setInput({ cameraYawDelta: -0.35 });
       } else if (code === 'KeyZ' || code === 'KeyC') {
@@ -112,6 +139,9 @@ export default function App() {
       keysRef.current.delete(e.code);
       if (e.code === 'Space') {
         engine.setInput({ jumpHeld: false });
+      }
+      if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
+        engine.setInput({ crouchHeld: false });
       }
       syncMovementInput();
     };
@@ -129,14 +159,16 @@ export default function App() {
 
   // Center-screen drag / swipe to orbit camera smoothly on both Android & PC
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    dragOrbitRef.current = { active: true, lastX: e.clientX, pointerId: e.pointerId };
+    dragOrbitRef.current = { active: true, lastX: e.clientX, lastY: e.clientY, pointerId: e.pointerId };
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragOrbitRef.current.active || dragOrbitRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragOrbitRef.current.lastX;
+    const dy = e.clientY - dragOrbitRef.current.lastY;
     dragOrbitRef.current.lastX = e.clientX;
-    engineRef.current?.setInput({ cameraYawDelta: -dx * 0.0065 });
+    dragOrbitRef.current.lastY = e.clientY;
+    engineRef.current?.setInput({ cameraYawDelta: -dx * 0.0065, cameraPitchDelta: -dy * 0.0045 });
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -180,6 +212,23 @@ export default function App() {
         className="h-full w-full touch-none"
       />
 
+      {/* Camera telemetry (diagnostics overlay) */}
+      {telemetry && (
+        <div className="pointer-events-none absolute left-1/2 top-[46px] z-30 -translate-x-1/2 rounded bg-black/65 px-2 py-1 font-mono text-[10px] leading-tight text-white">
+          {telemetry}
+        </div>
+      )}
+
+      {/* Cinematic vignette — pure CSS, zero GPU post-processing cost */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 z-[1]"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(0,0,0,0) 56%, rgba(12,7,4,0.20) 100%)',
+        }}
+      />
+
       {/* Semantic HUD Overlay */}
       <GameHud
         hud={hud}
@@ -191,7 +240,12 @@ export default function App() {
         onReset={() => engineRef.current?.resetToSpawn()}
         onToggleGuide={() => setShowGuide((prev) => !prev)}
         onSwitchRoom={handleSwitchRoom}
+        devOpen={showDev}
+        onToggleDev={() => setShowDev((prev) => !prev)}
       />
+
+      {/* Developer debug menu (tecla ` ou botão 🐛) */}
+      <DevMenu open={showDev} engine={engineRef.current} onToggle={() => setShowDev((prev) => !prev)} />
 
       {/* Mobile & Touch Controls (always reachable on Android/tablet and usable for testing on PC) */}
       <TouchControls
