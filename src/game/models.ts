@@ -598,13 +598,29 @@ export function createSpikeCluster(
     new THREE.Vector2(0.0001, 1.0),
   ];
   const needleGeo = new THREE.LatheGeometry(profile, 14);
+  // Forged gradient: darker seated base → bright cool tip (vertex colors)
+  {
+    const p = needleGeo.attributes.position;
+    const cols = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const t = Math.min(1, Math.max(0, p.getY(i)));
+      const shade = 0.72 + 0.36 * t;
+      cols[i * 3] = shade;
+      cols[i * 3 + 1] = shade;
+      cols[i * 3 + 2] = shade * 1.06;
+    }
+    needleGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  }
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xeef3fa,
+    color: 0xb9c4d2, // cool steel — dark enough that reflections carry the metal read
+    vertexColors: true,
     metalness: 1.0,
-    roughness: 0.16,
+    roughness: 0.13,
     roughnessMap: textures.spikeRoughTex,
+    bumpMap: textures.spikeBumpTex,
+    bumpScale: 0.35,
     envMap: envMap ?? null,
-    envMapIntensity: 1.35,
+    envMapIntensity: 1.7,
   });
 
   const stepX = w / Math.max(1, countX);

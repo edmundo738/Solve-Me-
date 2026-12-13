@@ -19,6 +19,7 @@ export interface ProceduralTextureSet {
   hazardStripeTex: THREE.CanvasTexture;
   spikeStoneTex: THREE.CanvasTexture;
   spikeRoughTex: THREE.CanvasTexture;
+  spikeBumpTex: THREE.CanvasTexture;
   glintStarTex: THREE.CanvasTexture;
   spikeEnvEquirect: THREE.CanvasTexture;
   dispose: () => void;
@@ -327,22 +328,54 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   spikeStoneTex.colorSpace = THREE.SRGBColorSpace;
   spikeStoneTex.anisotropy = maxAnisotropy;
 
-  // 8. Polished-forged vertical streaks (roughness map — LINEAR, no colorSpace)
+  // 8. Polished-forged streaks with HIGH contrast (roughness map — LINEAR)
   const rCanvas = document.createElement('canvas');
   rCanvas.width = 128;
   rCanvas.height = 128;
   const rCtx = rCanvas.getContext('2d')!;
-  rCtx.fillStyle = 'rgb(120,120,120)';
+  rCtx.fillStyle = 'rgb(96,96,96)';
   rCtx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 300; i++) {
     const x = (i * 41) % 128;
-    const g = 70 + ((i * 97) % 120);
-    rCtx.fillStyle = `rgba(${g},${g},${g},0.5)`;
+    const g = i % 3 === 0 ? 30 + ((i * 53) % 50) : 140 + ((i * 97) % 90);
+    rCtx.fillStyle = `rgba(${g},${g},${g},0.55)`;
     rCtx.fillRect(x, 0, 1 + (i % 2), 128);
   }
   const spikeRoughTex = new THREE.CanvasTexture(rCanvas);
   spikeRoughTex.wrapS = THREE.RepeatWrapping;
   spikeRoughTex.wrapT = THREE.RepeatWrapping;
+
+  // 8b. Hammered-forge micro dents + scratches (bump map — LINEAR)
+  const bmCanvas = document.createElement('canvas');
+  bmCanvas.width = 256;
+  bmCanvas.height = 256;
+  const bmCtx = bmCanvas.getContext('2d')!;
+  bmCtx.fillStyle = 'rgb(128,128,128)';
+  bmCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 320; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 149) % 256;
+    const r = 3 + (i % 7);
+    const dent = bmCtx.createRadialGradient(x, y, 0, x, y, r);
+    dent.addColorStop(0, i % 2 === 0 ? 'rgba(96,96,96,0.55)' : 'rgba(168,168,168,0.55)');
+    dent.addColorStop(1, 'rgba(128,128,128,0)');
+    bmCtx.fillStyle = dent;
+    bmCtx.beginPath();
+    bmCtx.arc(x, y, r, 0, Math.PI * 2);
+    bmCtx.fill();
+  }
+  bmCtx.strokeStyle = 'rgba(104,104,104,0.4)';
+  bmCtx.lineWidth = 1;
+  for (let i = 0; i < 60; i++) {
+    const x = (i * 37) % 256;
+    bmCtx.beginPath();
+    bmCtx.moveTo(x, (i * 61) % 128);
+    bmCtx.lineTo(x + 2, ((i * 61) % 128) + 60 + (i % 50));
+    bmCtx.stroke();
+  }
+  const spikeBumpTex = new THREE.CanvasTexture(bmCanvas);
+  spikeBumpTex.wrapS = THREE.RepeatWrapping;
+  spikeBumpTex.wrapT = THREE.RepeatWrapping;
 
   // 9. Anime 4-point star glint (additive billboard on spike tips)
   const glCanvas = document.createElement('canvas');
@@ -380,22 +413,38 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const glintStarTex = new THREE.CanvasTexture(glCanvas);
   glintStarTex.colorSpace = THREE.SRGBColorSpace;
 
-  // 10. Warm equirect environment for the chrome needles (PMREM'd by the engine)
+  // 10. High-contrast studio environment for chrome (PMREM'd by the engine).
+  // Chrome only reads as metal when reflections have CONTRAST: bright zenith,
+  // hard horizon, dark umber ground, hot sun and vertical softbox streaks.
   const envCanvas = document.createElement('canvas');
   envCanvas.width = 512;
   envCanvas.height = 256;
   const eCtx = envCanvas.getContext('2d')!;
   const skyGrad = eCtx.createLinearGradient(0, 0, 0, 256);
-  skyGrad.addColorStop(0, '#FFF9EC');
-  skyGrad.addColorStop(0.45, '#F6E6CC');
-  skyGrad.addColorStop(0.62, '#E4C9A4');
-  skyGrad.addColorStop(1, '#A98A62');
+  skyGrad.addColorStop(0, '#FFFFFF');
+  skyGrad.addColorStop(0.38, '#FFEFD6');
+  skyGrad.addColorStop(0.49, '#F2DCB8');
+  skyGrad.addColorStop(0.5, '#8A7050');
+  skyGrad.addColorStop(0.72, '#5C4630');
+  skyGrad.addColorStop(1, '#3A2C1E');
   eCtx.fillStyle = skyGrad;
   eCtx.fillRect(0, 0, 512, 256);
-  const sunGrad = eCtx.createRadialGradient(150, 52, 4, 150, 52, 70);
+  for (const [sx, sw] of [
+    [64, 46],
+    [236, 60],
+    [418, 40],
+  ]) {
+    const box = eCtx.createLinearGradient(sx, 0, sx + sw, 0);
+    box.addColorStop(0, 'rgba(255,255,255,0)');
+    box.addColorStop(0.5, 'rgba(255,255,255,0.98)');
+    box.addColorStop(1, 'rgba(255,255,255,0)');
+    eCtx.fillStyle = box;
+    eCtx.fillRect(sx, 18, sw, 118);
+  }
+  const sunGrad = eCtx.createRadialGradient(150, 46, 3, 150, 46, 58);
   sunGrad.addColorStop(0, '#FFFFFF');
-  sunGrad.addColorStop(0.35, '#FFF3D0');
-  sunGrad.addColorStop(1, 'rgba(255,243,208,0)');
+  sunGrad.addColorStop(0.3, '#FFF6DE');
+  sunGrad.addColorStop(1, 'rgba(255,246,222,0)');
   eCtx.fillStyle = sunGrad;
   eCtx.fillRect(0, 0, 512, 256);
   const spikeEnvEquirect = new THREE.CanvasTexture(envCanvas);
@@ -413,6 +462,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     hazardStripeTex,
     spikeStoneTex,
     spikeRoughTex,
+    spikeBumpTex,
     glintStarTex,
     spikeEnvEquirect,
     dispose: () => {
@@ -425,6 +475,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       hazardStripeTex.dispose();
       spikeStoneTex.dispose();
       spikeRoughTex.dispose();
+      spikeBumpTex.dispose();
       glintStarTex.dispose();
       spikeEnvEquirect.dispose();
     },
