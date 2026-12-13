@@ -58,6 +58,7 @@ const INITIAL_SNAP: DevBuilderSnapshot = {
   rotation: 0,
   activeLayerY: 0,
   strictConnectors: true,
+  autoRotate: true,
   decorEnabled: true,
   decorDensity: 0.7,
   decorSeed: 2026,
@@ -455,7 +456,7 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
             </div>
 
             {/* Validation & Decoration Toggles */}
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#3D3127]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#3D3127]">
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
@@ -464,6 +465,19 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
                   className="accent-[#2F7A6D]"
                 />
                 Validar Conectores (S1)
+              </label>
+
+              <label
+                className="flex cursor-pointer items-center gap-1.5"
+                title="Se a rotação atual não encaixa, o sistema procura automaticamente a que encaixa"
+              >
+                <input
+                  type="checkbox"
+                  checked={snap.autoRotate}
+                  onChange={(e) => engineRef.current?.setAutoRotate(e.target.checked)}
+                  className="accent-[#2F7A6D]"
+                />
+                Auto-Rotação
               </label>
 
               <label className="flex cursor-pointer items-center gap-1.5">

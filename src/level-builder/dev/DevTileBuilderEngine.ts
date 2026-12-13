@@ -53,6 +53,7 @@ import {
   saveDevLevelToLocalStorage,
   validateTilePlacementInWorld,
 } from './DemoShowcaseBuilder';
+import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
 
 export type BuilderTool = 'place' | 'erase';
 export type BuilderMode = 'build' | 'play';
@@ -72,6 +73,7 @@ export interface DevBuilderSnapshot {
   rotation: QuarterTurn;
   activeLayerY: number;
   strictConnectors: boolean;
+  autoRotate: boolean;
   decorEnabled: boolean;
   decorDensity: number;
   decorSeed: number;
@@ -171,6 +173,7 @@ export class DevTileBuilderEngine {
   private rotation: QuarterTurn = 0;
   private activeLayerY = 0;
   private strictConnectors = true;
+  private autoRotate = true; // MISSION 01: auto-snap de rotação quando a peça não encaixa
   private decorEnabled = true;
   private decorDensity = 0.7;
   private decorSeed = 2026;
@@ -593,6 +596,12 @@ export class DevTileBuilderEngine {
     this.emitSnapshot(true);
   }
 
+  public setAutoRotate(enabled: boolean): void {
+    this.autoRotate = enabled;
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
   public setDecorOptions(enabled: boolean, density?: number, seed?: number): void {
     this.decorEnabled = enabled;
     if (density !== undefined) this.decorDensity = density;
@@ -805,12 +814,32 @@ export class DevTileBuilderEngine {
       return;
     }
 
-    const check = validateTilePlacementInWorld(
+    let check = validateTilePlacementInWorld(
       { tileId: this.selectedTileId, anchor: cell, rotation: this.rotation },
       this.asset.instances,
       this.registry,
       this.occupancy
     );
+    // MISSION 01 — preview: se a rotação atual não encaixa, mostra a que encaixa
+    // (sem alterar o estado do utilizador; só a colocação confirma).
+    let previewRotation = this.rotation;
+    const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    if (!currentOk && this.autoRotate) {
+      const solved = solveAutoRotation({
+        tileId: this.selectedTileId,
+        anchor: cell,
+        currentRotation: this.rotation,
+        existing: this.asset.instances,
+        registry: this.registry,
+        occupancy: this.occupancy,
+        requireConnectors: this.strictConnectors,
+      });
+      const solvedOk = this.strictConnectors ? solved.check.canPlace : solved.check.occupancyOk;
+      if (solvedOk && solved.rotation !== this.rotation) {
+        previewRotation = solved.rotation;
+        check = solved.check;
+      }
+    }
 
     const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
     const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
@@ -818,7 +847,9 @@ export class DevTileBuilderEngine {
     this.ghostGroup.visible = true;
     if (this.ghostMesh) {
       this.ghostMesh.material = allowed ? this.ghostValidMat : this.ghostInvalidMat;
+      this.ghostMesh.rotation.y = quarterTurnToRadians(previewRotation);
     }
+    this.ghostBox.rotation.y = quarterTurnToRadians(previewRotation);
     (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(allowed ? 0x2ea06c : 0xd94436);
 
     this.hoverInfo = {
@@ -858,12 +889,33 @@ export class DevTileBuilderEngine {
 
     const def = this.registry.get(this.selectedTileId);
     if (!def) return;
-    const check = validateTilePlacementInWorld(
+    let check = validateTilePlacementInWorld(
       { tileId: def.id, anchor: cell, rotation: this.rotation },
       this.asset.instances,
       this.registry,
       this.occupancy
     );
+    // MISSION 01 — se a rotação atual bloqueia, procura automaticamente a que encaixa.
+    let autoApplied = false;
+    const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    if (!currentOk && this.autoRotate) {
+      const solved = solveAutoRotation({
+        tileId: def.id,
+        anchor: cell,
+        currentRotation: this.rotation,
+        existing: this.asset.instances,
+        registry: this.registry,
+        occupancy: this.occupancy,
+        requireConnectors: this.strictConnectors,
+      });
+      const solvedOk = this.strictConnectors ? solved.check.canPlace : solved.check.occupancyOk;
+      if (solvedOk && solved.rotation !== this.rotation) {
+        this.rotation = solved.rotation;
+        check = solved.check;
+        autoApplied = true;
+        this.rebuildGhostGeometry();
+      }
+    }
 
     const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
     if (!allowed) {
@@ -899,7 +951,7 @@ export class DevTileBuilderEngine {
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°`;
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}`;
     this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
@@ -1069,6 +1121,7 @@ export class DevTileBuilderEngine {
       rotation: this.rotation,
       activeLayerY: this.activeLayerY,
       strictConnectors: this.strictConnectors,
+      autoRotate: this.autoRotate,
       decorEnabled: this.decorEnabled,
       decorDensity: this.decorDensity,
       decorSeed: this.decorSeed,
