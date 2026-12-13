@@ -4,22 +4,23 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
 import { TouchControls } from './components/TouchControls';
 import { soundEngine } from './game/audio';
+import { subscribeDebug } from './game/debugEvents';
 import { GameEngine } from './game/GameEngine';
 import { ROOMS } from './game/levels';
-import { subscribeDebug } from './game/debugEvents';
 import type { GameHudState, RoomId, ShapeForm } from './game/types';
 
 const INITIAL_HUD: GameHudState = {
-  roomId: 'room0_vazio',
-  roomTitle: 'Sala Vazia · Testes',
+  roomId: 'room1_1km2',
+  roomTitle: 'Sala 01 · Câmara de 1 km²',
   shape: 'sphere',
   unlockedShapes: ['sphere', 'cube', 'triangle', 'star'],
   perspective: 'adventure3d',
-  mood: 'happy',
+  mood: 'calm',
   hearts: 3,
   maxHearts: 3,
   puzzlesSolved: 0,
@@ -43,15 +44,19 @@ export default function App() {
 
   const [hud, setHud] = useState<GameHudState>(INITIAL_HUD);
   const [telemetry, setTelemetry] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [showDev, setShowDev] = useState(false);
+  const [devBuilderOpen, setDevBuilderOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('devbuilder') === '1' || params.get('editor') === '1';
+  });
 
   useEffect(() => {
     return subscribeDebug((entry) => {
       if (entry.msg.startsWith('📷')) setTelemetry(entry.msg);
     });
   }, []);
-  const [muted, setMuted] = useState(false);
-  const [showGuide, setShowGuide] = useState(false);
-  const [showDev, setShowDev] = useState(false);
 
   const keysRef = useRef<Set<string>>(new Set());
   const touchMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -81,6 +86,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (devBuilderOpen) return;
     const el = mountRef.current;
     if (!el) return;
 
@@ -155,7 +161,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [syncMovementInput]);
+  }, [devBuilderOpen, syncMovementInput]);
 
   // Center-screen drag / swipe to orbit camera smoothly on both Android & PC
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -200,6 +206,16 @@ export default function App() {
     engineRef.current?.loadRoom(room);
   };
 
+  if (devBuilderOpen) {
+    return (
+      <DevBuilderStudio
+        onExitToGame={() => {
+          setDevBuilderOpen(false);
+        }}
+      />
+    );
+  }
+
   return (
     <main className="relative h-full w-full overflow-hidden bg-[#F6E6CC]">
       {/* Dedicated WebGPU / WebGL Canvas Container */}
@@ -212,8 +228,8 @@ export default function App() {
         className="h-full w-full touch-none"
       />
 
-      {/* Camera telemetry (diagnostics overlay) */}
-      {telemetry && (
+      {/* Camera telemetry (only shown while DEV mode is active) */}
+      {showDev && telemetry && (
         <div className="pointer-events-none absolute left-1/2 top-[46px] z-30 -translate-x-1/2 rounded bg-black/65 px-2 py-1 font-mono text-[10px] leading-tight text-white">
           {telemetry}
         </div>
@@ -245,7 +261,15 @@ export default function App() {
       />
 
       {/* Developer debug menu (tecla ` ou botão 🐛) */}
-      <DevMenu open={showDev} engine={engineRef.current} onToggle={() => setShowDev((prev) => !prev)} />
+      <DevMenu
+        open={showDev}
+        engine={engineRef.current}
+        onToggle={() => setShowDev((prev) => !prev)}
+        onOpenDevBuilder={() => {
+          setShowDev(false);
+          setDevBuilderOpen(true);
+        }}
+      />
 
       {/* Mobile & Touch Controls (always reachable on Android/tablet and usable for testing on PC) */}
       <TouchControls

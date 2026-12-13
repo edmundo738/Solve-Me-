@@ -41,6 +41,7 @@ interface DevMenuProps {
   open: boolean;
   engine: GameEngine | null;
   onToggle: () => void;
+  onOpenDevBuilder?: () => void;
 }
 
 const ROOMS_LIST: { id: RoomId; label: string }[] = [
@@ -109,7 +110,7 @@ function Toggle(props: { label: string; active: boolean; onChange: (v: boolean) 
   );
 }
 
-export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle }) => {
+export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle, onOpenDevBuilder }) => {
   const [tab, setTab] = useState<Tab>('Player');
   const [info, setInfo] = useState<DebugInfo | null>(null);
   const [pois, setPois] = useState<Poi[]>([]);
@@ -242,6 +243,16 @@ export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle }) => {
               ))}
             </div>
 
+            {onOpenDevBuilder && (
+              <button
+                type="button"
+                onClick={onOpenDevBuilder}
+                className="w-full rounded-xl border border-[#1E1610] bg-[#2F7A6D] px-3 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95 active:scale-95"
+              >
+                Construtor Dev · Laboratório S1–S2
+              </button>
+            )}
+
             <p className={sectionTitle}>Pontos de interesse (teleport)</p>
             <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
               {pois.map((p, i) => (
@@ -325,10 +336,11 @@ export const DevMenu: React.FC<DevMenuProps> = ({ open, engine, onToggle }) => {
               <button type="button" onClick={() => engine?.clearEnemies()} className={btn}>Limpar inimigos</button>
               <button type="button" onClick={() => engine?.spawnSparkAtPlayer()} className={btn}>Criar faísca aqui</button>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <button type="button" onClick={() => engine?.spawnEnemyAt('cube_sentinel' satisfies EnemyKind)} className={btn}>Sentinel</button>
               <button type="button" onClick={() => engine?.spawnEnemyAt('pyramid_hopper' satisfies EnemyKind)} className={btn}>Pirâmide</button>
               <button type="button" onClick={() => engine?.spawnEnemyAt('rolling_orb' satisfies EnemyKind)} className={btn}>Orbe</button>
+              <button type="button" onClick={() => engine?.spawnEnemyAt('spiky_crawler' satisfies EnemyKind)} className={btn}>Espinhos</button>
             </div>
           </div>
         );

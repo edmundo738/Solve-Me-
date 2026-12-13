@@ -1,0 +1,825 @@
+Tens razão, mano. Eu interpretei mal o alcance da investigação: **não queres que eu volte a olhar apenas para o teu repositório e invente uma arquitetura teoricamente bonita. Queres engenharia comparativa.** Procurar projetos externos, código-fonte, implementações reais, artigos técnicos, discussões de developers, vídeos e benchmarks — e trazer de volta soluções que já foram experimentadas, incluindo os seus limites.
+
+Vou tratar o teu plano como uma proposta de engenharia que precisa de ser confrontada com o que já existe. Não vou assumir que WFC, Graph Grammars, Rapier ou qualquer outra tecnologia são automaticamente a melhor escolha. Quero descobrir **o que reutilizar, o que adaptar, o que evitar e como provar que funciona**.
+
+Já apareceram referências concretas que mudam algumas decisões do plano:
+
+- `mxgmn/WaveFunctionCollapse`: implementação original em C#, com geração de orientações e propagadores de adjacência. É uma referência para a matemática do solver, não uma arquitetura completa de mundo 3D.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+  GitHub
+
+- `varnholt/tinywfc`: implementação C++23 com grelha 3D, sockets por face, AC-4, backtracking e reinícios paralelos. O exemplo de cidade separa ruas, canais e parques dos edifícios que crescem sobre essa estrutura. Isto é particularmente relevante para o nosso catálogo 3D.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+  GitHub
+
+- `sunsided/wave-function-collapse`: implementação Rust com bitsets, CSR para adjacências, heap para procurar a célula de menor entropia e backtracking. São técnicas concretas para evitar que o solver fique caro à medida que o catálogo cresce.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+  GitHub
+
+- **Paul Merrell — Graph Grammars**: há um artigo técnico e código disponibilizado pelo próprio investigador. A abordagem permite construir formas sem ficar presa a uma grelha de tiles, mas exige controlo adicional da geometria e das interseções.&#x20;
+
+  [image](https://www.google.com/s2/favicons?domain=https://paulmerrell.org\&sz=32)
+
+  Paul Merrell+1
+
+
+
+A primeira correção importante: **não devemos construir um único algoritmo que tente resolver tudo**. O WFC resolve compatibilidade discreta; o construtor de transições resolve continuidade geométrica; as gramáticas de grafos podem tratar estruturas orgânicas e redes complexas. O Director decide qual deles é necessário — e verifica o resultado.
+
+## **O que a investigação externa nos ensina**
+
+Há quatro descobertas particularmente importantes.
+
+### **1. WFC precisa de constraints globais, não apenas encaixes locais**
+
+O artigo de Boris, criador de DeBroglie e Tessera, identifica precisamente o problema: WFC puro consegue criar vizinhanças coerentes, mas não garante uma estrutura globalmente utilizável. A solução apresentada inclui *fixed tiles* e *path constraints*, que garantem conectividade entre pontos definidos.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.boristhebrave.com\&sz=32)
+
+BorisTheBrave.Com+1
+
+
+
+Isto altera o nosso Sistema 4 e o Sistema 6: a navegabilidade não deve ser apenas uma validação posterior. Deve também influenciar a geração.
+
+O artigo técnico de Tessera vai mais longe: apresenta constraints de caminhos dirigidos, com nós adicionais por face da célula. É uma referência muito útil para garantir que uma estrada entra e sai pelo lado certo, em vez de apenas considerar duas células como conectadas.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.boristhebrave.com\&sz=32)
+
+boristhebrave.com
+
+
+
+### **2. Podemos usar uma grelha orgânica sem abandonar a compatibilidade modular**
+
+O trabalho de Andersource demonstra um caminho concreto para construir grelhas quadrilaterais orgânicas:
+
+1. Distribuição de pontos por Poisson disk sampling.
+2. Triangulação de Delaunay.
+3. Conversão de triângulos em quadriláteros.
+4. Subdivisão.
+5. Relaxamento dos vértices.
+
+Existe também uma implementação independente em JavaScript que documenta o processo e as suas variantes.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://andersource.dev\&sz=32)
+
+andersource+2
+
+
+
+**Decisão para o Solve-Me:** não substituir já a grelha estrutural 2 × 1 × 2 m. Mantê-la como referência para encaixes, colisões e gameplay. Acrescentar uma camada de deformação/organização orgânica para superfícies, terrenos e zonas de transição. Assim, ganhamos formas menos artificiais sem perder a previsibilidade do sistema.
+
+### **3. Graph Grammars já têm uma implementação utilizável como referência**
+
+Encontrei o repositório original de Paul Merrell: `merrell42/Procedural-Modeling-Using-Graph-Grammars`. O projeto disponibiliza implementações C++ e integrações para Unity, Unreal e Godot, além de uma versão web antiga em JavaScript.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub
+
+
+
+Não devemos introduzir Graph Grammars no núcleo do primeiro protótipo. A sua função inicial será outra: gerar e adaptar redes de estradas, rios, paredes curvas e estruturas que não se expressam naturalmente como uma coleção de blocos. É uma experiência futura, com um protótipo separado e comparável ao sistema modular.
+
+### **4. Já existe uma referência concreta para estradas, pontes e cruzamentos**
+
+O projeto `SeloSlav/medieval-settlement-threejs` descreve uma arquitetura particularmente interessante:
+
+- `RoadNetwork.ts`: grafo de estradas, ligação de extremidades, divisão de segmentos e classificação de cruzamentos.
+- `RoadMeshBuilder.ts`: malha de estrada seguindo curvas Catmull–Rom.
+- `RoadJunctionBuilder.ts`: geometria específica para cruzamentos.
+- `RiverBridgeSpans.ts`: deteção de travessias sobre água e criação de rampas de aproximação.
+- `BridgeSupports.ts`: suportes instanciados.
+
+É muito mais próximo do que precisamos do que tentar resolver uma estrada inteira através de sockets de tiles.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+## **Comparação técnica: o que aproveitar e o que medir**
+
+| Referência      | Solução comprovada/documentada                        | Aplicação                      |
+| --------------- | ----------------------------------------------------- | ------------------------------ |
+| `mxgmn/WFC`     | Propagação de adjacências e orientações               | Base do solver                 |
+| `tinywfc`       | 3D, sockets por face, AC-4 e backtracking             | Compatibilidade modular        |
+| Boris / Tessera | Caminhos globais, tiles fixos e constraints dirigidas | Navegabilidade                 |
+| Andersource     | Grelha quadrilateral orgânica                         | Terreno não rígido             |
+| Merrell / PMUGG | Gramáticas de grafos e fronteiras                     | Geometria não baseada em tiles |
+| SeloSlav        | Grafo de estradas e construtores de junções           | Estradas, pontes e rios        |
+| Three.js Editor | Command Pattern para Undo/Redo                        | Editor                         |
+
+Fontes:&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+6
+
+
+
+## **Correções que eu faria antes de congelar a arquitetura**
+
+Há cinco pontos do documento original que merecem ser alterados.
+
+**1. Não usar o WFC para desenhar estradas inteiras.** O WFC escolhe módulos e garante adjacências. Um grafo de estradas deve decidir a conectividade e o percurso; depois um construtor geométrico gera a estrada. Boris também alerta para o aparecimento de cruzamentos desnecessários quando se usam constraints de caminhos sem controlar as peças de interseção.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.boristhebrave.com\&sz=32)
+
+BorisTheBrave.Com+1
+
+
+
+**2. Não confundir socket com Route Port.** Um socket responde: «estas duas fronteiras podem encaixar?». Um Route Port responde: «por onde passa esta rota, em que direção, com que largura e continuidade?». São dados diferentes e devem ter validadores diferentes.
+
+**3. Não fazer reconstrução global para cada alteração.** A atualização deve usar dependências e regiões sujas. Uma edição altera as células diretamente tocadas, as suas vizinhanças e as transições dependentes; só expande a região quando as constraints não podem ser satisfeitas. O restante mundo não deve sequer entrar no processo de reconstrução.
+
+**4. Não aceitar falhas silenciosas em estruturas essenciais.** O Townscaper pode tolerar determinadas imperfeições estéticas. Num jogo de plataformas, uma falha de suporte, colisão, ligação de estrada ou rota de progressão não pode ser simplesmente ignorada. Só a decoração opcional pode falhar silenciosamente. Estruturas essenciais têm de ser rejeitadas ou revertidas.
+
+**5. Não introduzir Graph Grammars em todo o sistema.** A abordagem de Merrell é poderosa, mas também tem custos de pesquisa e posicionamento geométrico. O próprio trabalho descreve a hierarquia de combinações e a necessidade de rejeitar configurações com interseções. Portanto, vamos usá-la como módulo especializado, não como substituto prematuro do WFC.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://paulmerrell.org\&sz=32)
+
+paulmerrell.org+2
+
+
+
+# **Sistema Modular de Tiles 3D e Construção Adaptativa Inteligente — Solve-Me**
+
+
+
+Plano técnico revisto
+
+8 sistemas + protótipos de investigação
+
+
+
+Abaixo está a versão que eu usaria para orientar a implementação. Mantém as tuas decisões fundamentais, mas introduz as soluções externas onde realmente acrescentam valor.
+
+## **1. Arquitetura definitiva: cinco motores especializados**
+
+A hierarquia A/B/C mantém-se, mas acrescentamos duas capacidades especializadas sem criar mais um cérebro central.
+
+**LevelBlueprint / Editor / Evento Runtime**
+
+Intenção, seed, locks, objetivos e restrições
+
+**C — Intelligent World Director**
+
+Escolhe o trabalho mínimo, gere dependências, valida, faz commit ou rollback.
+
+**A — Constraint Solver**
+
+WFC / AC-4
+
+Sockets, orientações, footprints, propagação e backtracking.
+
+**B — Transition Builder**
+
+Geometria
+
+Rampas, cantos, margens, estradas, pontes e junções.
+
+**D — Route Network**
+
+Grafo
+
+Estradas, rios, rotas de navegação e conectividade.
+
+**E — Graph Grammar**
+
+Experimental
+
+Formas orgânicas e redes sem restrição a uma grelha regular.
+
+**Geometry / Materials / Collision / Navigation**
+
+Uma fonte de verdade para visual, física e navegação.
+
+**PhysicsWorldFacade + Gameplay Validator**
+
+Simulação, testes de percurso e validação antes da publicação.
+
+O Director não cria geometria nem resolve diretamente as equações físicas. Coordena os motores, gere o estado e impede que uma operação incompleta chegue ao mundo ativo.
+
+## **2. Contrato espacial e conectores**
+
+Mantemos:
+
+- Unidade mundial: 1 Three.js unit = 1 metro.
+- Célula estrutural: 2 × 1 × 2 m.
+- Subdivisões verticais: 0,25 m e 0,5 m.
+- Pivô: base da célula âncora.
+- Rotação: múltiplos de 90° no sistema modular inicial.
+
+Mas acrescentamos um contrato formal para cada módulo.
+
+```
+type FaceDirection =
+  | "+X" | "-X"
+  | "+Y" | "-Y"
+  | "+Z" | "-Z";
+
+type SocketProfile = {
+  id: string;
+  semantic:
+    | "solid" | "air" | "ground"
+    | "water" | "road" | "climbable"
+    | "support" | "platform";
+
+  symmetry: "symmetric" | "asymmetric";
+  mirrorId?: string;
+
+  boundaryProfile: number[];
+  elevationProfile: number[];
+
+  allowedRotations: number[];
+  accepts: string[];
+
+  collision: "solid" | "none" | "custom";
+  surfaceId?: string;
+};
+
+type RoutePort = {
+  id: string;
+  position: [number, number, number];
+  tangent: [number, number, number];
+  width: number;
+  banking: number;
+  routeType: "road" | "river" | "path";
+  direction: "in" | "out" | "bidirectional";
+};
+
+type TileDefinition = {
+  id: string;
+  footprint: [number, number, number];
+  faces: Record<FaceDirection, SocketProfile>;
+  routePorts: RoutePort[];
+  weight: number;
+  biomeTags: string[];
+  surfaceProfile: string;
+  supports: string[];
+  gameplayTags: string[];
+};
+```
+
+Isto é um contrato inicial ilustrativo, não uma implementação já integrada. A versão real deverá ainda incluir a transformação local, os perfis de fronteira com tolerâncias, a ocupação multi-célula e a versão do catálogo.
+
+**Regra crítica:** o identificador do socket não é suficiente para provar encaixe. A compatibilidade precisa de verificar perfil geométrico transformado, semântica, orientação e tolerância numérica.
+
+### **Multi-célula sem corrupção**
+
+Cada peça de dimensão variável terá:
+
+- Uma célula âncora.
+- Um footprint de ocupação.
+- Uma transformação local.
+- Um conjunto de células reservadas.
+- Uma operação de reserva e libertação atómica.
+
+O backtracking não pode libertar apenas a âncora e deixar as restantes células ocupadas. A reserva integral deve ser revertida como uma transação.
+
+## **3. A — Solver WFC: algoritmo e otimização**
+
+A implementação deve começar pelo Simple Tiled Model e evoluir para AC-4.
+
+A referência `tinywfc` demonstra precisamente a combinação de grelha 3D, sockets por face, AC-4 e backtracking.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+**Estruturas de dados recomendadas para TypeScript:**
+
+| Estrutura                    | Utilização                |
+| ---------------------------- | ------------------------- |
+| `Uint32Array`                | Bitsets de possibilidades |
+| `Uint16Array` / `Int32Array` | Contagens de suporte      |
+| `Int32Array`                 | Stack de propagação       |
+| CSR / arrays compactos       | Adjacências permitidas    |
+| Heap binário                 | Célula de menor entropia  |
+| PRNG com seed                | Resultados reproduzíveis  |
+
+Não devemos usar milhares de objetos JavaScript e arrays dinâmicos dentro do ciclo quente do solver.
+
+### **Pseudocódigo de propagação**
+
+```
+function propagate(seedCell: number) {
+  queue.push(seedCell);
+
+  while (queue.length > 0) {
+    const cell = queue.pop()!;
+
+    for (const dir of DIRECTIONS) {
+      const neighbor = getNeighbor(cell, dir);
+      if (neighbor === INVALID) continue;
+
+      for (const tile of removedTiles[cell]) {
+        for (const candidate of supportedBy(tile, dir)) {
+          supportCount[neighbor][candidate]--;
+
+          if (supportCount[neighbor][candidate] === 0) {
+            removeCandidate(neighbor, candidate);
+            queue.push(neighbor);
+          }
+        }
+      }
+
+      if (domainSize[neighbor] === 0) {
+        return { ok: false, conflict: neighbor };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+```
+
+Este exemplo ilustra o mecanismo de contagem de suporte; a implementação deverá tratar corretamente a direção recíproca, os candidatos removidos uma única vez e as reservas multi-célula.
+
+**Otimização importante:** o artigo de Boris explica como as contagens de suporte permitem evitar verificar repetidamente todos os pares de tiles, propagando apenas quando um domínio muda.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.boristhebrave.com\&sz=32)
+
+BorisTheBrave.Com
+
+
+
+### **Regras de resolução**
+
+1. Aplicar restrições iniciais e peças bloqueadas.
+2. Escolher a célula com menor entropia ponderada.
+3. Escolher um candidato pelo peso e seed.
+4. Reservar o footprint integral.
+5. Propagar as restrições.
+6. Se houver contradição, restaurar o snapshot de decisão.
+7. Aplicar backtracking limitado.
+8. Se o limite for atingido, devolver conflito detalhado, sem publicar uma solução inválida.
+
+## **4. D — Route Network e constraints globais**
+
+Esta é uma das maiores melhorias ao plano original.
+
+O sistema de rotas passa a existir independentemente dos tiles. Uma estrada é um grafo, não uma coleção de sockets.
+
+```
+type RouteNode = {
+  id: string;
+  position: [number, number, number];
+  type: "endpoint" | "junction" | "bridge";
+};
+
+type RouteEdge = {
+  from: string;
+  to: string;
+  width: number;
+  curve: [number, number, number][];
+  surface: string;
+  gradeLimit: number;
+};
+```
+
+O fluxo passa a ser:
+
+`Route Graph → Route Constraints → WFC Tile Selection → Road Mesh Builder → Junction Builder`
+
+A referência do assentamento medieval em Three.js já separa grafo, malha de estrada, pontes, suportes e junções. Devemos estudar a organização dessas responsabilidades e adaptar a lógica ao Solve-Me.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+### **Constraints globais obrigatórias**
+
+- Spawn tem de estar ligado à saída.
+- Rotas essenciais têm de ser contínuas.
+- Uma ponte tem de ligar as duas margens.
+- Rotas dirigidas têm de entrar e sair pelas faces corretas.
+- Uma rota não pode terminar numa parede sólida.
+- Um objetivo não pode ser colocado numa região inacessível à forma necessária.
+
+A investigação de Boris sobre path constraints e o modelo de caminhos dirigidos do Tessera devem servir de referência para esta parte.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.boristhebrave.com\&sz=32)
+
+BorisTheBrave.Com+1
+
+
+
+## **5. B — Transition Builder e geometria contínua**
+
+O catálogo deixa de ser composto apenas por blocos completos.
+
+Inclui módulos de transição:
+
+- Plano → declive.
+- Declive → penhasco.
+- Relva → terra → pedra.
+- Terra → margem → água.
+- Estrada → curva → cruzamento.
+- Plataforma → suporte → terreno.
+- Parede → canto → arco.
+- Ponte → rampa de aproximação → terreno.
+
+As estradas devem usar curvas Catmull–Rom ou splines equivalentes, com geometria de ribbon, largura variável, tangente e banking. Cruzamentos e terminações têm construtores próprios.
+
+A grelha orgânica de Andersource também entra aqui, mas apenas para a camada de superfície e deformação, não para substituir o contrato estrutural. A sua implementação documenta as operações geométricas e os limites da quadrangulação.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://andersource.dev\&sz=32)
+
+andersource
+
+
+
+### **Regra de continuidade**
+
+Cada transição deve gerar, a partir da mesma definição:
+
+1. Mesh visual.
+2. Perfil de superfície.
+3. Collider.
+4. Dados de navegação.
+5. Material e máscara de mistura.
+
+Assim, uma rampa não pode parecer contínua e ter uma colisão com um degrau invisível.
+
+## **6. C — Adaptação local, transações e estado do mundo**
+
+O Director deve manter um grafo de dependências entre:
+
+- Células.
+- Módulos.
+- Transições.
+- Rotas.
+- Colisores.
+- Navegação.
+- Elementos de gameplay.
+
+### **Ciclo de atualização**
+
+```
+async function applyWorldEdit(edit: WorldEdit) {
+  const snapshot = world.captureAffectedState(edit);
+
+  const dirty = dependencyGraph
+    .collectAffected(edit)
+    .expandUntilStable();
+
+  const plan = director.chooseStrategy({
+    edit,
+    dirty,
+    available: ["WFC", "TRANSITIONS", "ROUTES"]
+  });
+
+  const draft = await buildDraft(plan, snapshot);
+
+  const result = validator.validate(draft);
+
+  if (!result.ok) {
+    world.rollback(snapshot);
+    return { committed: false, errors: result.errors };
+  }
+
+  world.commitAtomically(draft);
+
+  return { committed: true };
+}
+```
+
+A chamada `expandUntilStable()` representa uma operação com limite de expansão: não deve poder transformar uma alteração local numa reconstrução infinita.
+
+### **Duas classes de atualização**
+
+| Tipo       | Exemplos                                     | Comportamento                            |
+| ---------- | -------------------------------------------- | ---------------------------------------- |
+| Estrutural | Colisão, suporte, estrada, ponte, acesso     | Commit obrigatório apenas após validação |
+| Decorativa | Janela, vegetação, rocha pequena, iluminação | Pode falhar sem invalidar a estrutura    |
+
+### **Proteção do mundo ativo**
+
+- Nunca reconstruir um chunk ocupado sem uma estratégia de segurança.
+- Preservar IDs de jogador, inimigos, puzzles e pickups.
+- Manter as áreas não afetadas intactas.
+- Criar a nova geometria fora do estado ativo.
+- Trocar as referências num único commit.
+- Descartar geometrias e materiais antigos quando deixarem de ser utilizados.
+
+O mundo não deve ficar parcialmente atualizado se um dos construtores falhar.
+
+## **7. E — Graph Grammars e grelha orgânica**
+
+Este motor passa a ser uma investigação independente, com um protótipo mensurável.
+
+**Aplicações futuras:**
+
+- Estradas sinuosas sem grelha.
+- Rios e ramificações.
+- Muros e construções irregulares.
+- Estruturas com loops e ramificações.
+- Plataformas orgânicas e redes de caminhos.
+
+A referência principal será o repositório original de Merrell, não uma reimplementação improvisada a partir da descrição do vídeo.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+### **Plano experimental**
+
+Comparar três métodos na mesma tarefa:
+
+| Método                     | Teste                         |
+| -------------------------- | ----------------------------- |
+| WFC                        | Estrutura modular 3D          |
+| Route Graph + Mesh Builder | Rede de estradas e pontes     |
+| Graph Grammar              | Estrutura irregular com loops |
+
+Medir:
+
+- Tempo de geração.
+- Número de soluções válidas.
+- Percentagem de geometrias com interseções.
+- Erros de fronteira.
+- Tempo de regeneração local.
+- Controlo artístico do resultado.
+
+A gramática só será integrada se resolver uma classe de problemas que os outros motores não resolvam adequadamente.
+
+## **8. PhysicsWorldFacade e física das quatro formas**
+
+Mantém-se a autoridade física única, mas a comparação com Rapier deve ser feita com um protótipo real.
+
+A documentação oficial confirma o uso de passo fixo, acumulador e substeps; o valor predefinido de `dt` é 1/60 s. Também indica que mais iterações podem melhorar estabilidade, com custo computacional.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://rapier.rs\&sz=32)
+
+Rapier+1
+
+
+
+```
+const FIXED_DT = 1 / 60;
+const MAX_SUBSTEPS = 4;
+
+let accumulator = 0;
+
+function updatePhysics(frameDelta: number) {
+  accumulator += Math.min(frameDelta, 0.1);
+
+  let steps = 0;
+
+  while (
+    accumulator >= FIXED_DT &&
+    steps < MAX_SUBSTEPS
+  ) {
+    physicsWorld.step(FIXED_DT);
+    accumulator -= FIXED_DT;
+    steps++;
+  }
+
+  const alpha = accumulator / FIXED_DT;
+  renderInterpolatedState(alpha);
+}
+```
+
+Os números acima são valores iniciais de configuração para testar, não uma conclusão de benchmark. Se o acumulador exceder o limite de substeps, o sistema precisa de uma política explícita de recuperação para evitar a espiral de atraso.
+
+### **A comparação Rapier**
+
+Rapier deve ser avaliado com os mesmos cenários do sistema atual:
+
+- Esfera em rampa.
+- Esfera numa curva inclinada.
+- Cubo a pressionar uma placa.
+- Triângulo a escalar uma parede.
+- Estrela a planar.
+- Queda e aterragem em plataforma.
+
+A documentação também distingue determinismo local e determinismo entre plataformas. Não devemos prometer replays idênticos em todas as máquinas sem respeitar as condições exigidas pelo motor.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://www.rapier.rs\&sz=32)
+
+Rapier+1
+
+
+
+## **9. Roteiro de implementação revisto**
+
+Mantemos oito sistemas, mas alteramos a ordem de algumas provas para reduzir o risco técnico.
+
+| Sistema | Conteúdo principal                                | Entrega obrigatória                           |
+| ------- | ------------------------------------------------- | --------------------------------------------- |
+| 1       | Fundação geométrica, catálogo, contratos e testes | Módulos encaixados matematicamente            |
+| 2       | Biblioteca 3D e Transition Builder                | Superfícies e transições sem descontinuidades |
+| 3       | PhysicsWorldFacade                                | Física estável e comparação Rapier            |
+| 4       | WFC / AC-4 / multi-célula                         | Geração modular 3D reproduzível               |
+| 5       | Director + adaptação local + Route Network        | Edição local transacional                     |
+| 6       | Validador global das quatro formas                | Rotas e puzzles comprovadamente jogáveis      |
+| 7       | Editor isolado + IndexedDB + Undo/Redo            | Ferramenta de construção utilizável           |
+| 8       | Integração `room4_tile_lab`                       | Demonstração completa jogável                 |
+
+A investigação de Graph Grammars e da grelha orgânica corre em paralelo como protótipo experimental, sem bloquear os oito sistemas principais.
+
+## **10. Plano de benchmarks e números**
+
+Não vou inventar tempos de execução para o Solve-Me. Temos de medir na implementação real. Há, contudo, referências quantitativas que ajudam a definir o que testar.
+
+Uma implementação TypeScript comunitária reporta aproximadamente 4 ms para Simple Tiled WFC numa grelha 30 × 30 com 20 tiles e aproximadamente 2 ms para um modelo Overlapping 48 × 48 com 7 padrões. São números declarados pelo autor, não benchmarks diretamente comparáveis ao nosso jogo nem garantias para uma grelha 3D.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub
+
+
+
+**Matriz de benchmark inicial — proposta**
+
+| Cenário     | Células             | Variantes |
+| ----------- | ------------------- | --------- |
+| Microteste  | 8 × 8 × 8 = 512     | 16        |
+| Teste médio | 16 × 8 × 16 = 2.048 | 32        |
+| Stress test | 32 × 8 × 32 = 8.192 | 64        |
+
+Estes são tamanhos experimentais propostos, não resultados medidos.
+
+Em cada cenário recolher:
+
+- Tempo total de geração e p50/p95.
+- Número de decisões e propagação de constraints.
+- Número de candidatos removidos.
+- Número de contradições e backtracks.
+- Memória máxima.
+- Tempo de atualização de meshes e colliders.
+- Número de células efetivamente reconstruídas.
+- Número de objetos e draw calls.
+- FPS durante a edição.
+- Número de fendas, sobreposições e rotas quebradas.
+
+**Objetivos de engenharia provisórios:**
+
+| Métrica                                        | Objetivo            |
+| ---------------------------------------------- | ------------------- |
+| Geração repetida com a mesma seed              | 100% idêntica       |
+| Fendas em conexões estruturais validadas       | 0                   |
+| Sobreposições não autorizadas                  | 0                   |
+| Puzzles e entidades perdidos numa edição local | 0                   |
+| Commits estruturais inválidos                  | 0                   |
+| Reconstrução de regiões não afetadas           | 0                   |
+| Atualização local p95                          | Meta inicial ≤ 8 ms |
+| Bloqueio de frame por trabalho procedural      | Evitar > 8 ms       |
+
+O objetivo de 8 ms é uma meta a testar, não um resultado garantido. No teu computador com Intel UHD 620, precisamos de medir separadamente o custo de CPU e GPU, porque um solver rápido não compensa uma reconstrução excessiva de geometria.
+
+## **11. Editor e persistência**
+
+O editor deve ser um cliente independente do motor de construção. Não deve ter uma segunda implementação de encaixes ou transições.
+
+### **Organização**
+
+- `GameApplication`: jogo.
+- `LevelEditorApplication`: editor.
+- Ambos partilham catálogo, materiais, geometria, validação e persistência.
+- Apenas um canvas, câmara e ciclo de renderização ativos em cada modo.
+
+### **Undo/Redo**
+
+Adotar o Command Pattern usado pelo próprio editor oficial do Three.js. Cada ação guarda o estado anterior e posterior apenas da propriedade alterada, em vez de copiar o mundo inteiro.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub
+
+
+
+Exemplo:
+
+```
+interface EditorCommand {
+  execute(): void;
+  undo(): void;
+  estimateMemory(): number;
+}
+
+class MoveTileCommand implements EditorCommand {
+  constructor(
+    private tileId: string,
+    private before: Vector3,
+    private after: Vector3
+  ) {}
+
+  execute() {
+    world.moveTile(this.tileId, this.after);
+  }
+
+  undo() {
+    world.moveTile(this.tileId, this.before);
+  }
+
+  estimateMemory() {
+    return 64;
+  }
+}
+```
+
+O tamanho apresentado é apenas uma estimativa ilustrativa do comando, não uma medição real.
+
+### **Persistência**
+
+- IndexedDB: projetos, autosaves, snapshots e histórico.
+- JSON versionado: exportação e partilha.
+- localStorage: preferências e configuração visual.
+- Migrações explícitas entre versões do formato.
+- Escritas transacionais e recuperação após falha.
+
+O formato JSON deve guardar referências ao catálogo e os dados necessários para reconstruir o mundo, não cópias desnecessárias de meshes geradas.
+
+## **12. Cinco protótipos de prova antes da produção**
+
+Esta é a parte que eu considero mais importante. Antes de entregar os oito sistemas a um agente de programação, temos de ter provas pequenas, visíveis e reproduzíveis.
+
+[Modular Terrain 2.0 by Keith at Fertile Soil Productions](https://images.openai.com/static-rsc-4/f23nFpquD06Pfffc2prYzPmTlSmF95FQRjlAFYbeza--uBM6NUI2L4UhOlBm1xaZmmCbCy-AbKG2i9nPlKiIcW3M8KtdzCJuebyNKv2cu3DI9LVSXxG-7or8IgEa5wgadAf5lx6KgBWYGKWJjabnlwyHb_ZNFRQTM7uFtffcrU0?purpose=inline)
+
+**P0 — Socket Laboratory**
+
+12–20 módulos com seis faces, rotações, simetria e encaixes inválidos deliberados.
+
+Prova: todas as combinações válidas e inválidas são reconhecidas corretamente.
+
+[\[Released\] Modular Terrain Tiles - Build Terrain for RTS/Isometric/Puzzle Games - Community Showcases - Unity Discussions](https://images.openai.com/static-rsc-4/VV_M_w_USNyRvELLoZv5s0UcyHVxi01f-U7H0CBjSoBGlm4-PjsCTa870zU-7zP_i5eZvRek67Nqibf9NmzibDkcmbSQRtZQIzy4wRf_Q4KJslLa0Ynad01US6qO301mCyL6Sknyt4sIL9fm5riHQUbk0jL5guKS-ehcNKu4ij4?purpose=inline)
+
+**P1 — Transition Laboratory**
+
+Relva, terra, pedra, rampa, penhasco, margem e água.
+
+Prova: continuidade visual, colisão e superfície.
+
+[CityScaper by Dispixel](https://images.openai.com/static-rsc-4/HDcwAuNtgLixHi89vfJ4k9a_QxaLLLsssIiexRhNcteWzNunx_ndg7U-P9yZpeI95plMNDooDPFNghndFW2XzAqjqloYroqie0Gc3hRZ8j-KljjBO4fhjBi0pt-ZcGXfnMLjHA4k5knJu1JaTREFJ_5LnbcbMFo41JT0EM-qn7s?purpose=inline)
+
+**P2 — WFC Laboratory**
+
+Geração 3D com seed, AC-4, locks, backtracking e footprints.
+
+Prova: soluções reproduzíveis e contradições controladas.
+
+[Steam Community :: Townscaper](https://images.openai.com/static-rsc-4/ZztqWK8W_FCxSv9x-1CJOP61yaeu55lDEg9EcN2iW8zwKjX5-ZnQ5pB_tNotqGkr_l0XQUOScu7_FYQIAwgzOJl_KRsuBZ0Y1KkEjRdqXB6osOxOXBXyJXwntUoYr_iXhhuN6jwNU_pDb5lN7tjwWDuiUaapKv0KXs3ocY6naXA?purpose=inline)
+
+**P3 — Live Adaptation Laboratory**
+
+Colocar, remover, rodar e substituir módulos durante a execução.
+
+Prova: reconstrução localizada, sem perder estado nem quebrar rotas.
+
+[Platformer 1 Deathrun - Low-Poly Game Assets - Superhive (formerly Blender Market)](https://images.openai.com/static-rsc-4/Rq9-EE0d_HpXkcwdW5-5BrY7A7XWQi5o87TOMVYHnVVYvXjnJKTNgic2b4Axu2-Me5dBdKJXXGiT2URiEHl_QVjQTqFydL4CMTasxUwQulWrtFs2mARQ1LBc0ty4kyALtqMN32MIKMvlkrfP5U9rqLVTGxOL7j5flDqKFY2JOGo?purpose=inline)
+
+**P4 — Gameplay Validation Laboratory**
+
+As quatro formas atravessam terrenos gerados, rampas, plataformas e puzzles.
+
+Prova: o sistema constrói espaços que podem realmente ser jogados.
+
+## **13. Repositórios e fontes que devem acompanhar a implementação**
+
+Não quero que estas referências desapareçam depois da investigação. Devem fazer parte da documentação técnica do projeto.
+
+| Projeto / documentação                                                                                                         | O que estudar                             |
+| ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
+| [mxgmn/WaveFunctionCollapse](https://github.com/mxgmn/WaveFunctionCollapse?utm_source=chatgpt.com)                             | Solver original e propagação              |
+| [varnholt/tinywfc](https://github.com/varnholt/tinywfc?utm_source=chatgpt.com)                                                 | WFC 3D, sockets, AC-4                     |
+| [sunsided/wave-function-collapse](https://github.com/sunsided/wave-function-collapse?utm_source=chatgpt.com)                   | Bitsets, heap e backtracking              |
+| [Boris — WFC Tips](https://www.boristhebrave.com/2020/02/08/wave-function-collapse-tips-and-tricks/?utm_source=chatgpt.com)    | Constraints globais e caminhos            |
+| [Boris — Tessera](https://www.boristhebrave.com/permanent/21/08/Tessera_A_Practical_System_for_WFC.pdf?utm_source=chatgpt.com) | Extensões práticas do WFC                 |
+| [Andersource — Organic Grid](https://andersource.dev/2020/11/06/organic-grid.html?utm_source=chatgpt.com)                      | Grelha orgânica                           |
+| [Paul Merrell — Graph Grammars](https://github.com/merrell42/Procedural-Modeling-Using-Graph-Grammars?utm_source=chatgpt.com)  | Gramáticas de grafos                      |
+| [SeloSlav — Medieval Settlement](https://github.com/SeloSlav/medieval-settlement-threejs?utm_source=chatgpt.com)               | Estradas, pontes e junções                |
+| [Three.js Editor](https://github.com/mrdoob/three.js?utm_source=chatgpt.com)                                                   | Comandos Undo/Redo                        |
+| [Rapier](https://github.com/dimforge/rapier.js?utm_source=chatgpt.com)                                                         | Física 3D para browser                    |
+| [oskar-procedure](https://github.com/kai-denrei/oskar-procedure?utm_source=chatgpt.com)                                        | Estudo independente da grelha de Stålberg |
+
+## **A minha decisão final sobre a arquitetura**
+
+Há uma distinção que quero deixar muito clara:
+
+**O Solve-Me não deve ser um jogo que usa WFC. Deve ser um motor de construção de mundos jogáveis que utiliza WFC como uma das suas ferramentas.**
+
+O WFC decide quais os módulos compatíveis. O Route Network garante a estrutura dos percursos. O Transition Builder resolve as ligações geométricas. As Graph Grammars ficam disponíveis para estruturas que ultrapassam as limitações da grelha. O Director coordena tudo e o validador prova que o resultado funciona.
+
+E há uma decisão de execução que considero inegociável: não começar por construir o editor completo, nem tentar gerar uma região enorme. Primeiro temos de provar o encaixe, depois a transição, depois a adaptação local. Só então faz sentido construir o resto.
+
+**Uma ressalva importante:** esta é uma revisão de arquitetura baseada nas referências investigadas. Ainda não fiz uma execução dos repositórios externos, nem medi os seus benchmarks no hardware do Solve-Me, nem alterei o código do teu projeto.
+
+O passo seguinte mais produtivo é transformar estes cinco laboratórios numa primeira missão técnica para o Claude Code: cada um com código de referência, testes, screenshots, métricas e critérios objetivos de aprovação. Assim, em vez de pedir ao agente que construa uma arquitetura gigantesca de uma vez, obrigamo-lo a demonstrar que cada fundamento funciona antes de avançar.

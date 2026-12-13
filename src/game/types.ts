@@ -136,9 +136,9 @@ export interface BoxCollider {
 
 export interface SpikeHazard {
   id: string;
+  x: number;
   /** Height of the spike base level (platform top / floor plate). */
   y: number;
-  x: number;
   z: number;
   w: number;
   d: number;
@@ -148,7 +148,7 @@ export interface SpikeHazard {
   platH?: number;
 }
 
-export type EnemyKind = 'cube_sentinel' | 'pyramid_hopper' | 'rolling_orb';
+export type EnemyKind = 'cube_sentinel' | 'pyramid_hopper' | 'rolling_orb' | 'spiky_crawler';
 
 export interface EnemyDef {
   id: string;

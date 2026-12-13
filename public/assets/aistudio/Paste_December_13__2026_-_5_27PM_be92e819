@@ -1,0 +1,1787 @@
+A melhor solução para o Solve-Me é um sistema que combina **3D Modular Tile System + Hierarchical Wave Function Collapse + Interactive Level Editor**.
+
+Há uma diferença importante: o WFC consegue garantir que as peças respeitam regras de vizinhança, mas isso não significa que o resultado seja um bom nível. É possível gerar um cenário visualmente coerente e, ainda assim, criar uma plataforma impossível de alcançar ou uma estrada sem saída.
+
+Por isso, quero que o sistema tenha três níveis de inteligência:
+
+CAMADA 1 — DESIGNER
+
+**Tu defines a intenção**
+
+Desenhas o percurso, escolhes onde queres relva, terra, rochas, estradas, precipícios, plataformas voadoras, início, objetivo e segredos.
+
+CAMADA 2 — WFC
+
+**O sistema monta o mundo**
+
+Escolhe peças compatíveis, resolve transições, liga superfícies e respeita as tuas zonas bloqueadas e regras de construção.
+
+CAMADA 3 — GAMEPLAY VALIDATOR
+
+**O sistema verifica se o nível funciona**
+
+Analisa caminhos, saltos, alturas, acessibilidade das plataformas, velocidade, formas necessárias, colisões e possibilidade de chegar ao objetivo.
+
+Esta abordagem hierárquica tem fundamento em investigação específica: o *Hierarchical Semantic WFC* permite desenhar primeiro conceitos como floresta ou zona urbana e depois refiná-los em peças concretas, preservando a intenção do designer. Também existem investigações de WFC baseado em grafos integrados com navegação 3D.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://publications.graphics.tudelft.nl\&sz=32)
+
+publications.graphics.tudelft.nl+1
+
+
+
+**A regra de ouro:** o WFC deve construir o nível que desenhaste, não decidir sozinho que jogo deves jogar.
+
+## **1. A biblioteca de peças que imagino**
+
+**Terreno natural**
+
+[A simple, Stylized,… – Muat Turun Model 3D Percuma | Meshy](https://images.openai.com/static-rsc-4/c2GTQyCXHpFmrcctj8DTpA8tLK_2I3xWiAKfic6SsUcOEoJ_hkDB9dxkolmLRJWDJ0jdmg-qH29jZ6zVni93pJq0tQNJ-8E3B_STq8ZCqM_H5qAyUlxkJ4YvHJAAjLD66oHa1eaDGXWiDQkfQrLdLJAICL-0Kym4qRtTkt64Ibs?purpose=inline)
+
+Relva e prados
+
+[Isometric Dirt Tile with Rocky Edges and Sprouting Plants - High Resolution AI Art](https://images.openai.com/static-rsc-4/AKPyulbEbRgGPDasAFoLlMSNBnKlKgUstXLWdR67wCMMzl3We9KtM88RE2r5Phuvi64VymeUjVsFlPONMlogsk7-9q1_4fRXRPuBFZqfy2sB_7KseQPg8KRhngGJWsTmTjGZ-B_o5lYzXuqkcswvgF5vZNdOm_y8g6w5dsU1fag?purpose=inline)
+
+Terra e caminhos
+
+[Stylized Nature - Rocks & Cliffs Pack](https://images.openai.com/static-rsc-4/6gXLvJpgHdgrgesiisQKiyigDUJyDrvv7AnKb9-dNmTmD8_bGwWf6Rk8qUZD4WwSiJ7euxL6s31T6IJyChPTKjK-jK8xfnOkDvZ2aY2HORqlaGumwIflRhB3fMyYSi4uEH_cuf1st36WQAq99Lwqj6SzVwpFUk0Q8YuvZYdbuSU?purpose=inline)
+
+Rochas e penhascos
+
+[Added Cliff Expansion - Modular Terrain Pack by Keith at Fertile Soil Productions](https://images.openai.com/static-rsc-4/NF_5eI1H1b5JdZc4U8oKZoLqwEAUNRKpw_SFS0kFMySLkiJEUBNdUA7Z0PkApsxF15Vv-jvdb-XNUsvXXyTEA0NFqDW-3gjQF9YzAl6P-8dOLe5Rv6Tvi5ll-CrD9gGT_jsIUVruxgtlw5KzxLVN5s5SIqAnV40ZCTdJNMWogkw?purpose=inline)
+
+Declives e transições
+
+**Estradas e velocidade — influência Sonic**
+
+[Cartoon Low Poly Modular Road City Floor Pack 3D - TurboSquid 2244881](https://images.openai.com/static-rsc-4/CbuI9hMDcRdM3ld3NhQp5Y8egk5odug3CwqyUbIttAvnkET0cVEDydnnZHzJ20EIzQxVeUxwjQwN64byyMqjXpMy05dW0zC_qbzeUrKUcsqnHpNl-2cq8ZSdG9E7pBKP3r2UtjR9JIFsnhV-U3HtzsyA4VJNR1jPy27gAErxjSc?purpose=inline)
+
+Retas e pistas
+
+[Road Map Model - TurboSquid 2177817](https://images.openai.com/static-rsc-4/vZ5eu0upacmXmybiUdKVwwvESwt1rm7qQbphj6llwAHI1mI39ge6lyKCLVrmZvoWQJHfdKudbytPsTgfnvUu8IvqiAKyPMs0RhwJn3tKOEe_gXnmEDEuaVVCvxVr4gmiuyHTaHaSMAvhnJgQbRkmrHs9bVd5hpV7-vB3QraILo4?purpose=inline)
+
+Curvas inclinadas
+
+[Oh noes!](https://images.openai.com/static-rsc-4/wQwRTvBKbZobb0TXECqDD0R5cpgp4xKpFe80qMk8umBgs0KR6OljG43pbV-5xek0yS9nbn1i6zfQJlI_8AhMyk8nMYHwbXlV6buEZMjrUgQlgKyd7aHk2DtFfZ88z08sRTJYVLcq5TgjBhPG351qylYhT6UxiAMfJ8SzJwnKghw?purpose=inline)
+
+Rampas e saltos
+
+[Low Poly Race Tracks by skoggar](https://images.openai.com/static-rsc-4/hLWgmeslIjpO6QMd8xgX-jwvU4GzsVy5lsi9puY0_vqV0Q-aYcyvDkBXbXXRrdvUUh11bSyGn9bQLWZs9UQCND-H-XVkBjPKmecIX8SUmV867UNR24kg5rlqNox3-4dSRoS7cYf7qoW8DZkiUrxKx7Lo6JufWN5rVgD4Uz2Ym88?purpose=inline)
+
+Pontes e percursos elevados
+
+**Plataformas e exploração — influência Mario 64**
+
+[Flying Islands Free Set🏝️ | Fab](https://images.openai.com/static-rsc-4/XvzGPqdELXC3bhYNzHJWzgmtXIQrxuswGEVdt3e1g02xMwcBmpefyNiKLz3DSWUrR7cfU_Vw4LrAvV3bPVEkD8tS7ChOUtlgBgLsOF08xKcVOvLDf42HRVjlGjUBEi-xKvnMDobvyoHHZnP7SIKB2Px4gHKBpAMtpY4tLRxiCsQ?purpose=inline)
+
+Ilhas suspensas
+
+[Dream of the Star Haven on Steam](https://images.openai.com/static-rsc-4/jA-kdZsK-luESZnwXR-Mo_GuotOqkghcsNTH01oAgxK-nEqT5BDQUoEamSB8VDA3XmoBLHzUdiLf4-gk4j9BSMKEZoZB0r4dvOMTeiTFw-2cfABFIRNTL5ONG__VQouwdDsP5IF1lKdoet4j85IVV5uLVhm_5J1fOdayI_JjiQc?purpose=inline)
+
+Plataformas flutuantes
+
+[Cartoon Stone Bridge 3D Model - TurboSquid 1936751](https://images.openai.com/static-rsc-4/iS_RbSkJj-DllDWLCfcZvQJqhwGVEqnPylWG5H9b8W1DTn5FNBiPwwAkqbkwmaa0VJdy-0DeqLG7TeuG8TcdIJXCjVLZ3egG0Z4nwYGUO2brRXapPIicc31fBMCrV13--NBLsVE0Vxs1lWStCvzROLv3l71H1E_fF7g1zxQQmd0?purpose=inline)
+
+Pontes e passagens
+
+[Working on Stylized Shaders for an Unreal Game](https://images.openai.com/static-rsc-4/rXkvYYfhf6P9rCGOsGpNhqescqcKSVGkQKs_AHF_DvlOyasA7poU8dBOWl7308jCAVmt-WjJxCk-pfWp5lyQLq8EugAxeAcPFvPeUXQ0tVBEoPAjvKDGf9ofiKypPnR1SnNCuYMkXFwPULB11Q7IlhSkZ8F3Ewl8oLQ3kyvD7sg?purpose=inline)
+
+Rotas verticais
+
+E há um detalhe decisivo: cada peça não será apenas uma imagem ou uma malha 3D. Terá conectores, geometria, colisores, material visual, propriedades físicas e regras de gameplay.
+
+## **2. Como deve funcionar por dentro**
+
+Quero evitar um erro comum: fazer um único algoritmo responsável por criar o terreno, escolher as texturas, construir plataformas, colocar obstáculos e inventar os puzzles. Isso ficaria difícil de controlar e de melhorar.
+
+O sistema terá módulos independentes, mas ligados por dados comuns:
+
+| Sistema            | Responsabilidade                                       |
+| ------------------ | ------------------------------------------------------ |
+| Tile Library       | Catálogo de peças 3D e respetivos metadados            |
+| Tile Compatibility | Ligações entre peças, orientações e alturas            |
+| WFC Solver         | Escolha e propagação das peças compatíveis             |
+| Terrain Builder    | Superfícies, relevo, declives e paredes                |
+| Road Builder       | Estradas, curvas, rampas, pontes e percursos           |
+| Platform Builder   | Ilhas suspensas, plataformas e ligações verticais      |
+| Level Editor       | Construção manual, geração assistida e edição          |
+| Gameplay Validator | Verificação de percursos, saltos, colisões e objetivos |
+| Level Runtime      | Integração dos níveis produzidos no Solve-Me           |
+
+Uma particularidade importante: **estradas e caminhos rápidos não devem ser apenas quadrados colocados lado a lado.** O WFC pode escolher a sequência e as ligações, mas o sistema de geometria deve produzir curvas e superfícies contínuas, com inclinação e colisão correspondentes.
+
+O mesmo se aplica às plataformas flutuantes: não basta colocar uma placa no ar. Precisamos de topo, laterais, parte inferior, cantos, transições e espaços de salto.
+
+## **3. Prompt de implementação para o Arena**
+
+Preparei a diretiva para construir o sistema dentro do repositório existente, com um primeiro nível demonstrativo que serve simultaneamente de laboratório de física e de demonstração do editor.
+
+# SOLVE-ME — 3D MODULAR TILE SYSTEM & INTELLIGENT LEVEL BUILDER
+
+## Hierarchical Wave Function Collapse | Procedural 3D Assembly | Physics-Aware Level Design
+
+**PROJECT:** Solve-Me-\
+**REPOSITORY:** [https://github.com/edmundo738/Solve-Me-](https://github.com/edmundo738/Solve-Me-)\
+**BRANCH:** main\
+**REFERENCE COMMIT:** `9b3324f1bd1a9cedc493239b02dedb0aa29c8d91`
+
+---
+
+# 0. YOUR MISSION
+
+Implement a professional 3D modular tile system and an intelligent interactive level-building environment for the existing Solve-Me project.
+
+This is an evolution of an existing game, NOT a new project.
+
+The system must allow the game owner to manually construct, procedurally assemble, edit, inspect, validate, save and playtest rich 3D environments.
+
+The generation technology must be based on **Wave Function Collapse (WFC)**, extended with hierarchical semantic tiles, geometric connectors, gameplay constraints and global connectivity validation.
+
+The system must create environments containing:
+
+- Grass.
+- Soil.
+- Dirt.
+- Rock.
+- Cliffs.
+- Slopes.
+- Natural terrain transitions.
+- Roads.
+- Curved roads.
+- Ramps.
+- Elevated tracks.
+- Bridges.
+- Floating islands.
+- Floating platforms.
+- Vertical platform sequences.
+- Secrets and traversal paths.
+- Physics-enabled gameplay elements.
+
+These must not be simple cubes with different colours.
+
+They must be actual reusable 3D modules with geometry, materials, surface profiles, connectors, colliders, gameplay metadata and physical properties.
+
+The final result must become a reusable level-production system, not a one-off procedural demonstration.
+
+**The WFC generator must assist the designer. It must never replace the designer's creative intention.**
+
+---
+
+# 1. PROJECT IDENTITY — NON-NEGOTIABLE
+
+The system belongs to Solve-Me.
+
+Preserve the current visual and mechanical identity:
+
+- One geometric main character.
+- Four existing forms: Sphere, Cube, Triangle and Star.
+- Expressive clay-like character.
+- Anime/Cel shading as the main visual language.
+- Stylized realism.
+- Subtle PSX nostalgia.
+- Warm terracotta and ochre tones.
+- Existing geometric motifs and material language.
+- Existing shape sockets and puzzle mechanisms.
+- Existing Three.js WebGPU architecture.
+
+## Main design references
+
+### Bounce and Bounce Tales
+
+Use their philosophy of:
+
+- Tile-based traversal.
+- Physical obstacles.
+- Environmental mechanisms.
+- Transformation-based mechanics.
+- Interesting routes.
+- Puzzles built from physical properties.
+- Compact but interconnected gameplay spaces.
+
+The world must react meaningfully to the player's form and physical behaviour.
+
+### Super Mario 64
+
+Use its philosophy of:
+
+- Three-dimensional platforming.
+- Floating platforms.
+- Elevated terrain.
+- Exploration.
+- Verticality.
+- Secret areas.
+- Distinct spatial compositions.
+- Traversal opportunities.
+
+### Sonic
+
+Use its philosophy of:
+
+- Speed routes.
+- Roads.
+- Momentum.
+- Curves.
+- Ramps.
+- Slopes.
+- Banked turns.
+- High-speed traversal.
+- Alternative routes.
+
+Do not copy their assets or levels.
+
+Develop an original visual and gameplay identity for Solve-Me.
+
+---
+
+# 2. FIRST ACTION — REPOSITORY AUDIT
+
+Before implementation, inspect the current repository and verify the latest actual branch state.
+
+Inspect at least:
+
+- `src/game/GameEngine.ts`
+- `src/game/types.ts`
+- `src/game/levels.ts`
+- `src/game/models.ts`
+- `src/game/materials.ts`
+- `src/components/GameHud.tsx`
+- `src/components/DevMenu.tsx`
+- `src/App.tsx`
+- `package.json`
+- `vite.config.ts`
+- Existing concept-art and reference assets.
+
+The current codebase contains an existing custom movement and collision implementation, procedural models, material generation, four rooms and a developer menu.
+
+Do not assume that a general tile or WFC editor already exists.
+
+Confirm this through the repository.
+
+Record:
+
+- Existing architecture.
+- Existing geometry conventions.
+- Character dimensions.
+- Current coordinate system.
+- Current collision limitations.
+- Material reuse possibilities.
+- Rendering limitations.
+- Existing room integration.
+- Existing test coverage.
+
+## Important technical constraint
+
+The current game uses a custom AABB-based collision resolver in `GameEngine.ts`.
+
+It is not sufficient to assume that visual slope geometry automatically becomes walkable terrain.
+
+The new system must provide a real integration strategy for sloped surfaces, cliff edges, platforms and other non-box geometry.
+
+Evaluate whether the existing character collision system can be extended safely or whether a dedicated physics integration is required.
+
+Do not introduce a new physics library without a representative prototype and evidence that the integration is beneficial.
+
+Do not rewrite the entire GameEngine as part of the initial tile-system implementation.
+
+---
+
+# 3. SYSTEM ARCHITECTURE
+
+Create a modular architecture.
+
+Suggested organization:
+
+```
+src/
+  level-builder/
+    core/
+      Grid3D
+      TileRegistry
+      TileRotation
+      TileCompatibility
+      WFC
+      WFCPropagation
+      WFCBacktracking
+      WFCConstraints
+      DeterministicRandom
+
+    schema/
+      LevelAsset
+      TileDefinition
+      TileInstance
+      TileConnector
+      SurfaceProfile
+      GameplayAnchor
+      GenerationSettings
+
+    tiles/
+      terrain/
+      roads/
+      platforms/
+      transitions/
+      gameplay/
+      decoration/
+
+    generators/
+      HierarchicalGenerator
+      TerrainGenerator
+      RoadGenerator
+      PlatformGenerator
+      DetailGenerator
+
+    validation/
+      AdjacencyValidator
+      GeometryValidator
+      ConnectivityValidator
+      TraversalValidator
+      CollisionValidator
+      LevelQualityReport
+
+    editor/
+      LevelEditor
+      EditorViewport
+      TilePalette
+      TileInspector
+      WFCControls
+      LevelHierarchy
+      ValidationPanel
+      PlaytestControls
+
+    runtime/
+      LevelLoader
+      TileAssembler
+      ColliderBuilder
+      LevelRuntimeAdapter
+
+    tests/
+```
+
+This is a suggested separation of responsibilities, not permission to generate unnecessary files.
+
+Use the existing project's conventions.
+
+Keep rendering, generation, level data, gameplay and physics responsibilities separate.
+
+---
+
+# 4. TILE DATA MODEL
+
+Every tile must be a structured object.
+
+It must contain enough information to be understood by the WFC solver, level editor, renderer, gameplay validator and runtime.
+
+A TileDefinition should conceptually support:
+
+```
+interface TileDefinition {
+  id: string;
+  category: TileCategory;
+
+  footprint: {
+    x: number;
+    y: number;
+    z: number;
+  };
+
+  geometry: TileGeometryDefinition;
+
+  allowedRotations: number[];
+
+  connectors: TileConnector[];
+
+  surfaceProfiles: SurfaceProfile[];
+
+  collision: TileCollisionDefinition;
+
+  gameplay: TileGameplayMetadata;
+
+  biomeTags: string[];
+
+  semanticTags: string[];
+
+  weight: number;
+
+  variants: TileVariant[];
+}
+```
+
+The exact types must be adapted to the project's actual architecture.
+
+## 4.1. Geometry
+
+Support:
+
+- Procedural geometry.
+- Reusable geometry assets.
+- Geometry with multiple material groups.
+- Tile variants.
+- Different footprints.
+- Rotations.
+- Correct pivots.
+- Correct normals.
+- Correct UVs.
+- Optional visual detail.
+- Separate collision representations.
+
+Do not use one generic BoxGeometry for every tile.
+
+## 4.2. Footprints
+
+The system must support more than one-cell geometry.
+
+Some modules may occupy:
+
+- One cell.
+- Several horizontal cells.
+- Several vertical cells.
+- Larger modular footprints.
+
+Do not assume every road, bridge or floating island must fit inside a single small tile.
+
+Multi-cell modules must reserve their occupied cells correctly.
+
+## 4.3. Connectors
+
+This is one of the most important parts of the system.
+
+A tile must describe how it connects to its neighbours.
+
+Support six directions:
+
+- Positive X.
+- Negative X.
+- Positive Y.
+- Negative Y.
+- Positive Z.
+- Negative Z.
+
+A connector should contain:
+
+- Connector type.
+- Direction.
+- Connection profile.
+- Height or elevation.
+- Width.
+- Orientation.
+- Compatibility tags.
+- Required/optional status.
+
+Examples:
+
+- Grass connects to grass.
+- Grass connects to a soil transition.
+- Soil connects to exposed rock.
+- Road connects to road.
+- Road ramp connects to a road segment at a compatible elevation.
+- Bridge connects to a bridge entrance.
+- Floating platform connects to another platform through an appropriate bridge.
+- Cliff top connects to a cliff side.
+- Platform underside connects to its vertical body.
+
+Compatibility must be based on connector data, not arbitrary tile-name comparisons.
+
+Every compatibility relation must be reciprocal and rotation-aware.
+
+A connector at the positive X face of a tile must be compatible with the corresponding negative X face of its neighbour.
+
+The same principle applies to every direction.
+
+## 4.4. Tile rotation
+
+Support valid rotations around the vertical axis.
+
+For grid-based tiles, begin with quarter turns:
+
+- 0°.
+- 90°.
+- 180°.
+- 270°.
+
+Rotate:
+
+- Geometry.
+- Connectors.
+- Normals.
+- Collision data.
+- Road entrances and exits.
+- Directional gameplay metadata.
+
+Do not rotate only the visual mesh while leaving its connector data unchanged.
+
+Mirroring must be an explicitly supported capability, not an automatic assumption.
+
+---
+
+# 5. THE 3D TILE LIBRARY
+
+Create a real starter asset library.
+
+The starter library must be sufficient to produce visually varied and playable sample levels.
+
+The first implementation must prioritize functional diversity and quality instead of generating hundreds of cosmetic variations.
+
+## 5.1. NATURAL TERRAIN
+
+### Grass
+
+Create:
+
+- Flat grass surface.
+- Grass edge.
+- Grass outer corner.
+- Grass inner corner.
+- Grass slope.
+- Grass platform top.
+- Grass overhanging edge.
+- Grass-to-dirt transition.
+- Grass-to-rock transition.
+
+Grass tiles must have a natural visual surface.
+
+Avoid perfectly clean square edges everywhere.
+
+Introduce controlled geometry variations and surface detail.
+
+### Dirt and soil
+
+Create:
+
+- Flat dirt.
+- Compact dirt.
+- Dirt path.
+- Dirt edge.
+- Dirt corner.
+- Dirt slope.
+- Exposed soil wall.
+- Grass over dirt.
+- Dirt over rock.
+- Eroded terrain transition.
+
+The exposed sides of terrain should visually reveal the underlying soil structure.
+
+### Rock and stone
+
+Create:
+
+- Flat stone.
+- Rocky ground.
+- Rock formations.
+- Cliff wall.
+- Cliff corner.
+- Rock ledge.
+- Rock slope.
+- Rock platform.
+- Rock overhang.
+- Rocky terrain transition.
+- Stepping stones.
+
+Do not make the terrain look like a collection of coloured boxes.
+
+Use custom silhouettes, layered geometry, bevels, surface variation and appropriate shading.
+
+## 5.2. ROADS AND SPEED MODULES
+
+Roads must be an important part of the tile system.
+
+Create:
+
+- Straight road.
+- Long straight road.
+- Left curve.
+- Right curve.
+- 45-degree transition.
+- 90-degree turn.
+- S-curve.
+- T-junction.
+- Cross-junction.
+- Uphill road.
+- Downhill road.
+- Banked road.
+- Road ramp.
+- Jump ramp.
+- Elevated road.
+- Road bridge.
+- Road tunnel.
+- Road transition into natural terrain.
+
+### Road geometry
+
+The road system must use connected route geometry.
+
+WFC may choose road segments and their sequence, but the final geometry must form a continuous road surface.
+
+Avoid visible gaps, overlapping corners, incorrect tangents and collision discontinuities.
+
+Consider using spline-derived geometry after the route graph has been generated.
+
+Road connector metadata must describe:
+
+- Entry position.
+- Exit position.
+- Entry height.
+- Exit height.
+- Direction.
+- Tangent.
+- Road width.
+- Banking.
+- Intended traversal speed.
+
+Road curves must have coherent tangents and banking.
+
+A player rolling at speed must not encounter invisible collision walls at module boundaries.
+
+## 5.3. FLOATING PLATFORMS
+
+Create a family of floating terrain modules.
+
+Include:
+
+- Small floating grass island.
+- Large floating grass island.
+- Floating dirt platform.
+- Floating stone platform.
+- Rock island.
+- Platform corner.
+- Platform edge.
+- Platform underside.
+- Suspended bridge.
+- Narrow connecting platform.
+- Stepping platforms.
+- Vertical platform sequence.
+- Broken floating island.
+- Moving-platform anchor.
+- Floating launch platform.
+
+The islands must have real volume and convincing silhouettes.
+
+The top, sides and underside must be designed together.
+
+Support platforms at different elevations.
+
+Create modules that support gaps, optional routes and vertical platforming.
+
+Use the existing character movement capabilities to evaluate whether intended jumps can be completed.
+
+## 5.4. GAMEPLAY MODULES
+
+Create modular support for:
+
+- Shape sockets.
+- Pressure plates.
+- Resonance crystals.
+- Checkpoints.
+- Collectibles.
+- Boost pads.
+- Launch pads.
+- Hazards.
+- Moving platforms.
+- Breakable platforms.
+- Timed gates.
+- Enemy placement anchors.
+- Start anchors.
+- Exit anchors.
+
+Where possible, reuse the current Solve-Me geometry and gameplay systems.
+
+Do not recreate existing shape sockets as unrelated duplicate systems.
+
+---
+
+# 6. MATERIALS AND VISUAL QUALITY
+
+The tile library must inherit the current artistic identity of Solve-Me.
+
+**Primary style: Stylized Realism + Anime/Cel Shading + Subtle PSX Nostalgia.**
+
+Use the existing material system as the foundation.
+
+Inspect:
+
+- `src/game/materials.ts`
+- `createAnimeToonMaterial()`
+- `createAnimeToonGradient()`
+- TSL shaders.
+- Fresnel rim lighting.
+- Existing texture generation.
+- Existing color palette.
+
+Develop material presets for:
+
+- Grass.
+- Soil.
+- Dirt.
+- Rock.
+- Stone.
+- Road.
+- Metal.
+- Floating-island surfaces.
+- Special energy surfaces.
+
+## 6.1. Terrain blending
+
+One major visual risk in modular terrain is the visible grid.
+
+Prevent the world from looking like a chessboard of square assets.
+
+Develop:
+
+- Transition meshes.
+- Vertex-color blending.
+- Layered geometry.
+- Triplanar mapping when appropriate.
+- Controlled material variation.
+- Natural edge silhouettes.
+- Surface detail.
+- Dirt and rock blending.
+- Grass overhangs.
+- Cliff side details.
+
+Use procedural variation with deterministic seeds.
+
+## 6.2. Visual quality
+
+All tiles must be readable from the actual gameplay camera.
+
+Do not create geometry that looks good only in an isolated editor screenshot.
+
+Verify:
+
+- Lighting.
+- Shadow.
+- Material response.
+- Scale.
+- Surface continuity.
+- Texture density.
+- Camera distance.
+- Tile seams.
+- Repetition.
+
+The result must look like part of Solve-Me, not a generic asset store pack.
+
+---
+
+# 7. WAVE FUNCTION COLLAPSE ENGINE
+
+Build a real WFC system.
+
+Do not simulate WFC by randomly choosing tiles from an array.
+
+Do not call random tile placement followed by cosmetic connection fixes a WFC implementation.
+
+## 7.1. Core algorithm
+
+Implement:
+
+1. Grid initialization.
+2. Initial candidate domains.
+3. Candidate filtering.
+4. Weighted entropy calculation.
+5. Observation.
+6. Weighted tile selection.
+7. Collapse.
+8. Constraint propagation.
+9. Contradiction detection.
+10. Backtracking or bounded restart.
+11. Completion validation.
+
+Each grid cell must initially contain a domain of possible tile states.
+
+When a tile is selected, neighbouring candidate domains must be reduced according to the directional adjacency rules.
+
+Use a weighted entropy heuristic or another documented deterministic observation strategy.
+
+Use efficient data structures, such as bitsets or typed arrays where appropriate.
+
+Avoid repeatedly rebuilding large arrays unnecessarily.
+
+## 7.2. Deterministic seeds
+
+Every generation must support an explicit seed.
+
+The same:
+
+- Level blueprint.
+- Tile library version.
+- Rules.
+- WFC settings.
+- Seed.
+
+Must produce the same result.
+
+Record the seed in the generated LevelAsset.
+
+Changing the seed must allow new variations.
+
+## 7.3. Contradictions
+
+WFC must not silently leave invalid cells.
+
+If a contradiction occurs:
+
+- Identify the affected cells.
+- Record the conflicting constraints.
+- Attempt the configured backtracking strategy.
+- Retry within bounded limits where appropriate.
+- Return a clear failure report when no solution is found.
+
+Do not disguise an unsolved cell with a random fallback tile.
+
+Manual designer constraints must remain protected during regeneration.
+
+## 7.4. Tile frequencies
+
+Support weighted variation.
+
+Examples:
+
+- Grass can be more frequent than rock.
+- Small stones may appear occasionally.
+- Large rocks should be less common.
+- Straight road segments may be more frequent than complex junctions.
+- Floating islands may have controlled spacing.
+- Special modules may have low probabilities.
+
+Weights should influence the solution without overriding mandatory rules.
+
+## 7.5. Hierarchical WFC
+
+Implement a hierarchical generation strategy.
+
+### Level 1 — Semantic regions
+
+Examples:
+
+- Meadow.
+- Rocky ridge.
+- Dirt valley.
+- Canyon.
+- Road section.
+- Elevated route.
+- Floating island cluster.
+- Platforming challenge area.
+
+### Level 2 — Structural modules
+
+Examples:
+
+- Flat terrain.
+- Sloped terrain.
+- Cliff transition.
+- Road turn.
+- Bridge.
+- Elevated platform.
+- Natural passage.
+- Terrain boundary.
+
+### Level 3 — Concrete tiles
+
+Select actual meshes, variants, connectors and material presets.
+
+### Level 4 — Decorative details
+
+Populate:
+
+- Grass clumps.
+- Stones.
+- Pebbles.
+- Small plants.
+- Crystals.
+- Decorative formations.
+
+Decoration must be a separate pass.
+
+Do not force WFC to solve thousands of individual grass clumps and pebbles.
+
+The hierarchy should let the designer paint a region as "meadow" without manually selecting every concrete grass tile.
+
+---
+
+# 8. GLOBAL LEVEL CONSTRAINTS
+
+Local adjacency is not sufficient.
+
+The generator must support global constraints.
+
+Examples:
+
+- A level must have a start and exit.
+- The main path must be connected.
+- A bridge must lead to an accessible platform.
+- A road route must have a valid continuation.
+- A floating island challenge must have an intentional landing destination.
+- A secret route must not accidentally replace the main route.
+- Required checkpoints must be reachable.
+- The level must preserve its manually defined landmarks.
+
+Create a system of hard and soft constraints.
+
+### Hard constraints
+
+Must never be violated.
+
+Examples:
+
+- Invalid connector.
+- Impossible tile overlap.
+- Missing required start.
+- Missing required goal.
+- Broken structural support.
+- Unreachable mandatory objective.
+- Invalid platform attachment.
+
+### Soft constraints
+
+Influence quality and variation.
+
+Examples:
+
+- Avoid repeated identical structures.
+- Encourage organic variation.
+- Maintain a desired amount of open terrain.
+- Encourage meaningful visual diversity.
+- Encourage optional branches.
+- Control floating-platform density.
+- Control road curvature.
+
+Soft constraints must never override mandatory gameplay requirements.
+
+---
+
+# 9. LEVEL BLUEPRINT — THE DESIGNER'S INTENTION
+
+Before WFC generates the detailed tile arrangement, support a high-level level blueprint.
+
+The designer must be able to specify:
+
+- Start.
+- Goal.
+- Main route.
+- Optional routes.
+- Checkpoints.
+- Biome zones.
+- Terrain zones.
+- Road paths.
+- Platforming areas.
+- Puzzle areas.
+- Secret areas.
+- Areas that must remain empty.
+- Areas that must remain manually constructed.
+
+The blueprint should be represented as structured data.
+
+The generator should understand the intended layout before building concrete tiles.
+
+This is essential to prevent a beautiful but meaningless generated environment.
+
+---
+
+# 10. INTERACTIVE 3D LEVEL EDITOR
+
+Create a real Level Editor.
+
+It must be integrated into the existing Solve-Me application architecture.
+
+It may be accessed through a dedicated editor mode, such as `?editor=1`, and through an appropriate development-menu entry.
+
+Do not mix the entire editor interface into the normal player HUD.
+
+Keep editor code separate from the runtime game.
+
+## 10.1. Main interface
+
+Create a professional editor layout:
+
+### Central viewport
+
+- Real-time 3D scene.
+- Orbit camera.
+- Pan.
+- Zoom.
+- Selection.
+- Grid.
+- Snap.
+- Ghost preview.
+- Tile highlighting.
+- Connector visualization.
+- WFC visualization.
+- Collision visualization.
+- Navigation visualization.
+
+### Left panel — Tile Library
+
+Organize by categories:
+
+- Terrain.
+- Grass.
+- Soil.
+- Rock.
+- Roads.
+- Ramps.
+- Bridges.
+- Floating platforms.
+- Gameplay.
+- Decoration.
+
+Show actual tile thumbnails or generated previews.
+
+### Right panel — Inspector
+
+When a tile or region is selected, show:
+
+- Tile name.
+- Category.
+- Rotation.
+- Position.
+- Footprint.
+- Connectors.
+- Material preset.
+- Surface profile.
+- Collision.
+- Gameplay metadata.
+
+### Generation panel
+
+Expose:
+
+- WFC seed.
+- Grid size.
+- Biome.
+- Tile frequency.
+- Terrain density.
+- Road density.
+- Platform distribution.
+- Vertical variation.
+- Region constraints.
+- Locked tiles.
+- Generation retries.
+- Backtracking limit.
+- Generate.
+- Regenerate selected region.
+- Validate.
+
+### Top toolbar
+
+Provide:
+
+- Select.
+- Move.
+- Rotate.
+- Paint.
+- Erase.
+- Area fill.
+- Terrain brush.
+- Road drawing.
+- Platform placement.
+- Generate.
+- Undo.
+- Redo.
+- Save.
+- Load.
+- Playtest.
+
+---
+
+# 11. MIXED-INITIATIVE EDITING
+
+The designer must remain in control.
+
+Implement:
+
+### Manual placement
+
+Place a selected tile at a chosen location.
+
+### Painting
+
+Paint terrain types or semantic regions over areas.
+
+### Locking
+
+Lock manually placed tiles so WFC cannot change them.
+
+### Partial regeneration
+
+Regenerate only a selected area while preserving the rest of the level.
+
+### Constraint visualization
+
+Show where connectors are compatible or incompatible.
+
+### Ghost preview
+
+Show the tile that would be placed before confirming.
+
+### Undo/redo
+
+Every meaningful editor operation must be reversible.
+
+### Snapshots
+
+Allow the designer to save generation states and restore them.
+
+### Seed changes
+
+Allow variation without losing locked design decisions.
+
+### Conflict inspection
+
+When generation fails, identify the relevant region and conflicting rules.
+
+Do not force the designer to restart the entire level to fix one conflict.
+
+---
+
+# 12. ROAD EDITING AND CURVED ROUTES
+
+Roads deserve a dedicated editing workflow.
+
+The designer should be able to draw a road route using control points.
+
+The system should:
+
+1. Create a route graph or spline.
+2. Determine the sequence of road modules.
+3. Select compatible road pieces.
+4. Calculate elevation transitions.
+5. Generate continuous geometry.
+6. Generate collision surfaces.
+7. Produce a traversal graph.
+8. Validate the result.
+
+Support:
+
+- Straight sections.
+- Curves.
+- Banking.
+- Uphill transitions.
+- Downhill transitions.
+- Jump ramps.
+- Bridges.
+- Alternative road routes.
+
+The generated road must not have visible seams or collision gaps.
+
+It must be usable for high-speed Sphere gameplay.
+
+---
+
+# 13. PHYSICS-AWARE TILE SYSTEM
+
+Every walkable tile must have physical information.
+
+Conceptually, support:
+
+```
+interface SurfaceProfile {
+  materialId: string;
+
+  staticFriction: number;
+  dynamicFriction: number;
+
+  rollingResistance: number;
+  restitution: number;
+
+  speedMultiplier: number;
+
+  adhesion: number;
+
+  gravityMultiplier: number;
+
+  conveyorVelocity?: Vector3;
+
+  canRoll: boolean;
+  canClimb: boolean;
+  canWalk: boolean;
+  canLand: boolean;
+}
+```
+
+Adapt exact properties to the final physics implementation.
+
+Examples:
+
+### Grass
+
+- Normal traction.
+- Moderate resistance.
+- Stable landing.
+
+### Dirt
+
+- Different traction from grass.
+- Possible loose-material effects.
+- Appropriate rolling resistance.
+
+### Rock
+
+- More rigid surface.
+- Different impact response.
+
+### Road
+
+- Consistent traversal.
+- Tunable friction.
+- Support for high-speed movement.
+
+### Ice or special surfaces
+
+Future extension.
+
+Allow the same geometric tile category to use different physical profiles where appropriate.
+
+Visual materials must not automatically determine physical behaviour.
+
+A dark material does not imply low friction.
+
+---
+
+# 14. COLLISION AND GEOMETRIC INTEGRATION
+
+The generated geometry must correspond to playable collision geometry.
+
+Separate:
+
+- Visual mesh.
+- Static collider.
+- Dynamic collider.
+- Interaction sensor.
+- Navigation/traversal metadata.
+
+Support:
+
+- Flat surfaces.
+- Slopes.
+- Cliff edges.
+- Rounded or irregular terrain where required.
+- Bridges.
+- Road curves.
+- Platforms.
+- Vertical walls.
+
+Do not use huge invisible boxes that cause the player to float above slopes.
+
+Do not let the player fall through generated geometry.
+
+Implement collision validation against the actual tile surfaces.
+
+For repeated static geometry, use optimized collision representations.
+
+For decorative detail, avoid unnecessary collision.
+
+Evaluate the current custom collision solver and a suitable physics middleware when appropriate.
+
+The goal is not technological novelty. The goal is a stable and enjoyable world.
+
+---
+
+# 15. GAMEPLAY VALIDATOR
+
+Implement a dedicated validation system.
+
+It must operate on the generated LevelAsset and the gameplay metadata.
+
+## 15.1. Structural validation
+
+Check:
+
+- All tiles exist.
+- All connectors are compatible.
+- No illegal overlap.
+- No missing modules.
+- Valid grid occupancy.
+- Correct rotations.
+- Valid support relationships.
+- No unresolved WFC cells.
+
+## 15.2. Connectivity
+
+Generate a graph of walkable surfaces and valid transitions.
+
+Check connectivity between:
+
+- Spawn.
+- Main route.
+- Checkpoints.
+- Required objectives.
+- Goal.
+
+Do not assume that adjacent grid cells are automatically traversable.
+
+The actual surface and height must be considered.
+
+## 15.3. Character traversal
+
+Validate according to the current Solve-Me movement system.
+
+Use the actual forms:
+
+- Sphere.
+- Cube.
+- Triangle.
+- Star.
+
+Consider:
+
+- Character dimensions.
+- Jump height.
+- Jump distance.
+- Run-up distance.
+- Speed.
+- Fall distance.
+- Glide capability.
+- Climb capability.
+- Shape-specific restrictions.
+- Clearance.
+- Collision geometry.
+
+A route that requires the Star must be marked accordingly.
+
+A jump should not be declared possible simply because two platforms are adjacent.
+
+For critical transitions, use physics-informed reachability tests and representative simulation.
+
+## 15.4. Speed-level validation
+
+For road levels, check:
+
+- Route continuity.
+- Curve continuity.
+- Elevation transitions.
+- Minimum clearance.
+- Ramp landing areas.
+- Checkpoint reachability.
+- Alternative routes.
+- Intended high-speed traversal.
+
+## 15.5. Floating-platform validation
+
+Check:
+
+- Platform stability.
+- Landing surface.
+- Gap dimensions.
+- Vertical separation.
+- Jump reachability.
+- Possible recovery routes.
+- Accidental dead ends.
+
+Provide a clear validation report.
+
+Each warning must identify the location and reason.
+
+---
+
+# 16. LEVEL DATA AND SAVE SYSTEM
+
+Create a versioned LevelAsset schema.
+
+It must contain:
+
+- Level ID.
+- Version.
+- Name.
+- Grid settings.
+- World settings.
+- Seed.
+- Biome regions.
+- Tile instances.
+- Manual locks.
+- Road routes.
+- Gameplay anchors.
+- Objects.
+- Checkpoints.
+- Spawn.
+- Goal.
+- Generation metadata.
+
+Provide:
+
+- Save.
+- Load.
+- Export JSON.
+- Import JSON.
+- Version validation.
+- Reproducible generation.
+
+Avoid requiring a new server when the existing project does not have one.
+
+Use a practical browser-compatible import/export workflow.
+
+Generated levels must be reusable in the actual game runtime.
+
+The runtime must not need the editor to be open.
+
+---
+
+# 17. RUNTIME INTEGRATION
+
+Create a LevelRuntimeAdapter.
+
+It must translate LevelAsset data into:
+
+- Three.js scene objects.
+- Geometry.
+- Materials.
+- Colliders.
+- Interaction points.
+- Enemy anchors.
+- Checkpoints.
+- Gameplay mechanisms.
+
+Keep the existing rooms working.
+
+Do not delete:
+
+- `room0_vazio`.
+- `room1_1km2`.
+- `room2_ascent`.
+- `room3_secret`.
+
+Create a new tile-system testing room, such as `room4_tile_lab`.
+
+The new TileLab must be loadable through the existing development workflow.
+
+Do not replace the existing room format until the new runtime integration has been proven.
+
+---
+
+# 18. PERFORMANCE
+
+The generated world must scale.
+
+Use:
+
+- Shared geometries.
+- Shared materials.
+- Instanced meshes where suitable.
+- Deterministic decoration.
+- Chunk organization.
+- Frustum culling.
+- Efficient collision representations.
+- Controlled detail density.
+
+Support regeneration without accumulating obsolete geometry and materials.
+
+Avoid creating a new material for every instance of an identical tile.
+
+Measure:
+
+- Generation time.
+- Number of cells.
+- Number of candidate states.
+- Number of propagation operations.
+- Contradictions.
+- Backtracking.
+- Mesh count.
+- Draw calls.
+- Memory.
+- FPS.
+- Frame time.
+
+Do not invent performance claims.
+
+The owner currently uses a machine with Intel UHD 620 and 12 GB RAM.
+
+Provide scalable quality settings and keep the editor usable on modest hardware.
+
+Do not compromise the maximum visual quality unnecessarily.
+
+---
+
+# 19. FIRST DELIVERABLE — PLAYABLE TILE LAB
+
+Do not start by generating an enormous world.
+
+The first implementation must produce a complete playable test environment that demonstrates the actual system.
+
+Create a dedicated TileLab level with:
+
+### Area A — Meadow
+
+- Grass.
+- Grass edges.
+- Soil.
+- Dirt paths.
+- Natural transitions.
+- Small terrain variations.
+
+### Area B — Rocky Ridge
+
+- Rock surfaces.
+- Cliffs.
+- Slopes.
+- Stepping stones.
+- Different elevation levels.
+
+### Area C — Speed Route
+
+- Straight road.
+- Curves.
+- Ramp.
+- Elevated section.
+- Road-to-terrain transition.
+- A route that allows the Sphere to gain and conserve momentum.
+
+### Area D — Floating Platforms
+
+- Floating islands.
+- Stone platforms.
+- Grass platforms.
+- Gaps.
+- Different heights.
+- A route requiring jumping and potentially Star gliding.
+
+### Area E — Gameplay Integration
+
+- One existing shape socket.
+- One physical interaction.
+- One checkpoint.
+- One exit.
+
+The environment must use the WFC assembly system, not a hand-built visual imitation of generated content.
+
+The owner must be able to:
+
+1. Open the Level Editor.
+2. Inspect the tile library.
+3. Paint or lock selected terrain.
+4. Define a start and goal.
+5. Configure a seed.
+6. Run WFC.
+7. Inspect the assembled result.
+8. Regenerate a section.
+9. Validate the level.
+10. Save the result.
+11. Load it into the actual game.
+12. Play the level.
+
+This is the first proof that the system is real.
+
+---
+
+# 20. DEVELOPMENT MISSIONS
+
+## MISSION 00 — AUDIT
+
+Verify the repository and current game behaviour.
+
+Deliver baseline evidence.
+
+## MISSION 01 — TILE DATA MODEL
+
+Implement TileDefinition, connectors, rotations, categories, surface profiles and LevelAsset.
+
+Add unit tests.
+
+## MISSION 02 — TILE GEOMETRY
+
+Implement the initial terrain, roads and floating-platform library.
+
+Use the existing visual direction.
+
+## MISSION 03 — WFC CORE
+
+Implement real WFC with deterministic seeds, weighted entropy, propagation and contradiction handling.
+
+Test adjacency and rotation rules.
+
+## MISSION 04 — HIERARCHICAL GENERATION
+
+Implement semantic regions and tile refinement.
+
+Support manual locked tiles.
+
+## MISSION 05 — 3D LEVEL EDITOR
+
+Implement viewport, palette, inspector, painting, selection, rotation, undo/redo and generation controls.
+
+## MISSION 06 — GLOBAL VALIDATOR
+
+Implement graph connectivity, traversal and structural validation.
+
+## MISSION 07 — PHYSICS INTEGRATION
+
+Connect generated surfaces to gameplay collision and physical properties.
+
+## MISSION 08 — RUNTIME INTEGRATION
+
+Load generated levels through the existing Solve-Me gameplay runtime.
+
+## MISSION 09 — TILE LAB
+
+Build and test the complete demonstrator.
+
+## MISSION 10 — QA AND OPTIMIZATION
+
+Perform visual, gameplay, structural and performance verification.
+
+Do not stop after creating architecture documents.
+
+Implement working systems progressively.
+
+---
+
+# 21. TEST REQUIREMENTS
+
+Create a real test suite.
+
+### WFC
+
+- Valid adjacency.
+- Invalid adjacency rejection.
+- Correct propagation.
+- Rotation correctness.
+- Deterministic seeds.
+- Weighted variation.
+- Contradiction detection.
+- Backtracking or bounded restart.
+- Locked tile preservation.
+- Partial regeneration.
+- No unresolved cell in successful output.
+
+### Geometry
+
+- No visible gaps between connected tiles.
+- Correct transforms.
+- Correct normals.
+- Correct pivots.
+- Valid road transitions.
+- Valid platform geometry.
+- Correct material assignments.
+
+### Physics
+
+- Collider matches walkable geometry.
+- Character can walk on flat tiles.
+- Character can traverse intended slopes.
+- Road curves do not create collision discontinuities.
+- Floating platforms support landing.
+- Character cannot pass through cliff walls.
+- Shape-specific traversal remains valid.
+
+### Editor
+
+- Selection.
+- Rotation.
+- Paint.
+- Erase.
+- Undo.
+- Redo.
+- Lock.
+- Regenerate.
+- Save.
+- Load.
+- Export.
+- Import.
+
+### Runtime
+
+- Generated level loads.
+- Character spawns correctly.
+- Gameplay anchors work.
+- Checkpoints work.
+- Exit works.
+- No repeated-load memory accumulation.
+
+Capture evidence from the actual running application.
+
+Do not report a test as passing without executing it.
+
+---
+
+# 22. IMPLEMENTATION RULES
+
+- Preserve the existing project.
+- Do not create a replacement game.
+- Do not replace the four forms.
+- Do not remove the shape socket system.
+- Do not use random box placement as a substitute for WFC.
+- Do not generate only cosmetic meshes.
+- Do not treat adjacency as proof of gameplay quality.
+- Do not make road geometry discontinuous.
+- Do not use one generic collider for every tile.
+- Do not create excessive duplicate materials.
+- Do not break the existing rooms.
+- Do not make WFC overwrite manually locked design decisions.
+- Do not silently recover from generation failures with incompatible tiles.
+- Do not claim a level is playable without testing it.
+- Keep the generator deterministic.
+- Keep the editor separate from the regular player interface.
+- Keep the tile system extensible.
+- Keep the implementation evidence-driven.
+
+When an architectural choice is uncertain, prototype the smallest representative case and compare measurable results.
+
+Do not make large speculative changes.
+
+---
+
+# 23. SUCCESS CRITERIA
+
+The system is successful when the owner can create a level by combining manual design and procedural assembly.
+
+The owner should be able to draw an intended route, paint a meadow, add rocky terrain, define a road, create suspended platforms, place landmarks and let WFC construct compatible details.
+
+The result should:
+
+- Look coherent.
+- Have continuous geometry.
+- Have compatible connectors.
+- Possess working collision.
+- Respect the four character forms.
+- Allow traversal.
+- Support puzzles.
+- Support speed routes.
+- Support exploration.
+- Be editable.
+- Be deterministic.
+- Be saveable.
+- Be playable.
+
+The generated level should feel intentionally designed, not randomly assembled.
+
+**The goal is not to create a random terrain generator.**
+
+**The goal is to create an intelligent 3D level-construction system that helps the owner build extraordinary Solve-Me levels.**
+
+WFC provides the assembly intelligence.
+
+The tile library provides the building language.
+
+The Level Editor provides creative control.
+
+The Gameplay Validator protects playability.
+
+The existing Solve-Me mechanics give the world its identity.
+
+**BUILD THE SYSTEM. BUILD THE TILE LAB. TEST IT IN THE GAME. DO NOT STOP AT THE PLAN.**
+
+## **4. Como saberemos que o primeiro resultado está bom?**
+
+Não vou considerar o sistema concluído porque aparece um terreno verde numa janela 3D.
+
+**Primeiro marco de aceitação**
+
+1. Consigo colocar manualmente uma peça de relva, uma de terra e uma de rocha.
+2. O WFC encontra transições compatíveis sem costuras ou buracos.
+3. Consigo desenhar uma estrada com curvas e rampas, sem descontinuidades.
+4. Consigo construir um pequeno conjunto de plataformas suspensas com diferentes alturas.
+5. Consigo bloquear as minhas escolhas e regenerar apenas o restante terreno.
+6. O validador identifica caminhos impossíveis e o jogador consegue efetivamente percorrer o nível.
+7. Consigo guardar, reabrir e jogar o nível dentro do Solve-Me.
+
+Objetivo do primeiro protótipo
+
+**Um TileLab funcional, não uma imagem de demonstração.**
+
+Uma última decisão de arquitetura é especialmente importante: eu começaria com uma grelha configurável, por exemplo, células de 2 × 1 × 2 unidades de mundo, ajustadas depois às dimensões reais da personagem. A montagem seria tridimensional, mas hierárquica, com regiões grandes refinadas em peças menores. Assim conseguimos ter terreno natural, estradas e ilhas suspensas sem obrigar tudo a ter a forma de um cubo.
+
+A documentação de investigação que fundamenta esta escolha inclui o trabalho sobre WFC hierárquico e o estudo de WFC baseado em grafos com integração em navegação 3D.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://publications.graphics.tudelft.nl\&sz=32)
+
+publications.graphics.tudelft.nl+1
+
+
+
+**A minha prioridade é que tu consigas desenhar o percurso que imaginas e que o sistema ajude a construir o mundo à volta dele.** Não quero que passes a ser apenas espectador de mapas aleatórios criados por uma IA.

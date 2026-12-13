@@ -97,32 +97,40 @@ export class AnimeFacePainter {
 
   private drawForeheadGloom(
     ctx: CanvasRenderingContext2D,
-    width: number,
+    _width: number,
     gloomLevel: number,
     squashShift: number
   ): void {
     if (gloomLevel <= 0.04) return;
     ctx.save();
-    const grad = ctx.createLinearGradient(0, 0, 0, 145 + squashShift);
-    grad.addColorStop(0, `rgba(42, 54, 118, ${0.62 * gloomLevel})`);
-    grad.addColorStop(0.65, `rgba(62, 72, 138, ${0.26 * gloomLevel})`);
+    const cx = 256;
+    const cy = 42 + squashShift * 0.4;
+    ctx.translate(cx, cy);
+    ctx.scale(1.0, 0.46);
+    const grad = ctx.createRadialGradient(0, 0, 18, 0, 0, 165);
+    grad.addColorStop(0, `rgba(42, 54, 118, ${0.64 * gloomLevel})`);
+    grad.addColorStop(0.58, `rgba(62, 72, 138, ${0.32 * gloomLevel})`);
     grad.addColorStop(1, 'rgba(62, 72, 138, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(16, 0, width - 32, 150 + squashShift);
+    ctx.beginPath();
+    ctx.arc(0, 0, 165, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
-    // Crisp vertical anime gloom lines ("||||") across the brow
+    // Crisp vertical anime gloom lines ("||||") strictly inside the brow span
     if (gloomLevel > 0.22) {
+      ctx.save();
       ctx.strokeStyle = `rgba(26, 30, 68, ${Math.min(0.75, gloomLevel * 0.75)})`;
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.2;
       ctx.lineCap = 'round';
-      for (const gx of [72, 92, 112, 400, 420, 440]) {
+      for (const gx of [118, 134, 150, 362, 378, 394]) {
         ctx.beginPath();
-        ctx.moveTo(gx, 12 + squashShift * 0.4);
-        ctx.lineTo(gx, 52 + squashShift * 0.4);
+        ctx.moveTo(gx, 14 + squashShift * 0.4);
+        ctx.lineTo(gx, 48 + squashShift * 0.4);
         ctx.stroke();
       }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   private drawCheeks(
@@ -504,7 +512,7 @@ export class AnimeFacePainter {
     const topY = cy - ry + topClip * ry * 2;
     const botY = cy + ry - botClip * ry * 2;
     const midY = (topY + botY) * 0.5;
-    const tiltOffset = Math.sin(slant) * 26;
+    const tiltOffset = Math.sin(slant) * Math.min(22, Math.max(4, (botY - topY) * 0.25));
 
     this.traceEyeContour(ctx, cx, midY, rx, topY, botY, tiltOffset);
     ctx.fillStyle = '#FFFDF8';

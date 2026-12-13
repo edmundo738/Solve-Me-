@@ -301,7 +301,21 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#2A2018]/12 pt-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSwitchRoom('room0_vazio');
+                    onToggleGuide();
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                    hud.roomId === 'room0_vazio'
+                      ? 'bg-[#C84B31] text-white'
+                      : 'border border-[#2A2018]/20 bg-white text-[#221A14]'
+                  }`}
+                >
+                  Sala 00 · Vazia
+                </button>
                 <button
                   type="button"
                   onClick={() => {

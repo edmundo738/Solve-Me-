@@ -60,6 +60,7 @@ const ENEMY_AI: Record<EnemyKind, { detect: number; lose: number; chaseSpeed: nu
   cube_sentinel: { detect: 9, lose: 14, chaseSpeed: 4.2 },
   pyramid_hopper: { detect: 11, lose: 16, chaseSpeed: 5.2 },
   rolling_orb: { detect: 12, lose: 18, chaseSpeed: 6.6 },
+  spiky_crawler: { detect: 10, lose: 15, chaseSpeed: 4.0 },
 };
 
 interface RuntimeTotem {
@@ -133,7 +134,7 @@ export class GameEngine {
   private hudEmitTimer = 0;
 
   // Room & World Runtime
-  private currentRoom: RoomDefinition = ROOMS.room0_vazio;
+  private currentRoom: RoomDefinition = ROOMS.room1_1km2;
   private runtimeBlocks: RuntimeBlock[] = [];
   private runtimeEnemies: RuntimeEnemy[] = [];
   private runtimeTotems: RuntimeTotem[] = [];
@@ -210,12 +211,12 @@ export class GameEngine {
   // Camera Perspective
   private perspective: CameraPerspective = 'adventure3d';
   private cameraYaw = 0;
-  private cameraPitch = 0.374; // orbit elevation (rad): slightly above, looking down
-  private camManualTimer = 0; // seconds until the auto-follow may take over
-  private camArm = 14.5; // smoothed collision-arm length
-  private camLead = new THREE.Vector3(); // smoothed look-ahead lead
-  private camLook = new THREE.Vector3(0, 1.1, 0); // smoothed lookAt target
-  private camLogT = 0; // telemetry cadence
+  private cameraPitch = 0.374;
+  private camManualTimer = 0;
+  private camArm = 14.5;
+  private camLead = new THREE.Vector3();
+  private camLook = new THREE.Vector3(0, 1.1, 0);
+  private camLogT = 0;
   private currentFov = 54;
 
   // Live Input
@@ -296,7 +297,7 @@ export class GameEngine {
     const maxAniso = this.isSoftwareGl ? 1 : 8;
     this.textures = createProceduralTextures(maxAniso);
 
-    // Warm PMREM environment so the chrome spike needles reflect the anime sky
+    // Warm PMREM environment so chrome spike needles reflect the anime sky
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.spikeEnvRT = pmrem.fromEquirectangular(this.textures.spikeEnvEquirect);
@@ -322,7 +323,7 @@ export class GameEngine {
     this.playerWire.visible = false;
     this.debugColliderGroup.add(this.playerWire);
 
-    this.loadRoom(this.pendingRoom ?? 'room0_vazio');
+    this.loadRoom(this.pendingRoom ?? 'room1_1km2');
     this.pendingRoom = null;
 
     window.addEventListener('resize', this.handleResize);
@@ -364,8 +365,8 @@ export class GameEngine {
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.normalBias = 0.03;
+    this.keyLight.shadow.bias = -0.0012;
+    this.keyLight.shadow.normalBias = 0.05;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
@@ -420,9 +421,8 @@ export class GameEngine {
     this.insertAnim = null;
     this.insertPush = 0;
 
-    // 1 km² (1000m x 1000m) Sunlit Sandstone Floor
+    // 1 km² (1000m x 1000m) or compact room Sunlit Sandstone Floor
     const floorSize = def.worldHalfExtent * 2;
-    // Keep the 10m tile grid correct regardless of room size (1000m → 160m rooms)
     this.textures.floorGridTex.repeat.set(floorSize / 10, floorSize / 10);
     const floorGeo = new THREE.PlaneGeometry(floorSize, floorSize);
     const floorMat = createAnimeToonMaterial({
@@ -437,7 +437,7 @@ export class GameEngine {
     floorMesh.receiveShadow = true;
     this.roomGroup.add(floorMesh);
 
-    // Distant Perimeter Horizon Wall Markers at ±500m (marking the 1 km² boundary)
+    // Distant Perimeter Horizon Wall Markers at ±worldHalfExtent
     const borderMat = createAnimeToonMaterial({
       color: 0xb85a3a,
       gradientMap: this.textures.toonGradientTex,
@@ -481,7 +481,6 @@ export class GameEngine {
       mesh.receiveShadow = true;
 
       if (col.kind === 'monolith' || col.kind === 'secret_door') {
-        // Samakaka cap ring: distant monolith landmarks & the heavy secret door slab
         const cap = new THREE.Mesh(
           new THREE.BoxGeometry(col.w * 1.08, 1.8, col.d * 1.08),
           createAnimeToonMaterial({
@@ -495,7 +494,6 @@ export class GameEngine {
         mesh.add(cap);
 
         if (col.kind === 'secret_door') {
-          // Two heavy bronze bands across the sliding stone slab
           const bandMat = createAnimeToonMaterial({
             color: 0xffffff,
             gradientMap: this.textures.toonGradientTex,
@@ -523,7 +521,7 @@ export class GameEngine {
       });
     });
 
-    // Build Spikes — PBR chrome needles + hazard-stripe platform (concept art approved)
+    // Build Spikes — forged chrome needles + hazard-stripe platform
     def.spikes.forEach((sp) => {
       const platH = sp.platH ?? 0.16;
       const cluster = createSpikeCluster(
@@ -541,7 +539,6 @@ export class GameEngine {
       });
       this.roomGroup.add(cluster);
 
-      // Solid column body (transparent proxy) so the stone can't be walked through
       if (platH >= 0.5) {
         const proxy = new THREE.Mesh(
           new THREE.BoxGeometry(sp.w, platH, sp.d),
@@ -617,8 +614,6 @@ export class GameEngine {
         this.roomGroup.add(group);
         this.runtimePuzzles.push({ def: puz, solved: false, group, pad, rejectCd: 0 });
       } else if (puz.kind === 'shape_socket') {
-        // ── Buraco-chave: a REAL hole through a wall; the matching shape
-        // physically inserts into the cavity like a key (cinematic in update)
         const { group, silhouette, emblem } = createShapeSocket(
           puz.requiredShape,
           this.textures
@@ -634,12 +629,9 @@ export class GameEngine {
           rejectCd: 0,
         });
 
-        // Orient the wall so the hole faces the player's approach
         const ry = puz.ry ?? 0;
         group.rotation.y = ry;
 
-        // The wall slab itself is solid: wrong shapes bump into it.
-        // AABB collider (±90° walls swap their footprint).
         const turned = Math.abs(Math.sin(ry)) > 0.5;
         const col: BoxCollider = {
           id: `sock_${puz.id}`,
@@ -652,7 +644,6 @@ export class GameEngine {
           kind: 'block',
           active: true,
         };
-        // Invisible proxy carries the debug wireframe (world-aligned AABB)
         const proxy = new THREE.Mesh(
           new THREE.BoxGeometry(col.w, col.h, col.d),
           createAnimeToonMaterial({
@@ -729,7 +720,7 @@ export class GameEngine {
     if (partial.crouchHeld !== undefined) this.input.crouchHeld = partial.crouchHeld;
     if (partial.cameraYawDelta !== undefined) {
       this.cameraYaw += partial.cameraYawDelta;
-      this.camManualTimer = 3; // manual control pauses the auto-follow
+      this.camManualTimer = 3;
     }
     if (partial.cameraPitchDelta !== undefined) {
       this.cameraPitch = THREE.MathUtils.clamp(
@@ -790,17 +781,8 @@ export class GameEngine {
   }
 
   /**
-   * 🔑 Socket-fitting state machine (shape sorter) — "a bola flutua, entra e
-   * encaixa":
-   *   DETECTED  → recognition beat: rim shimmer + soft chime
-   *   ALIGNING  → magnetic lift: floats off the ground onto the hole's axis
-   *   FLOATING  → hovers at hole height, drifting toward the opening
-   *   INSERTING → glides straight THROUGH the opening into the cavity
-   *   SEATED    → heavy impact: snap + ting + thud + rings + shake
-   *   ACTIVATED → mechanism engages once (bridge/portal), rim locks gold,
-   *               emblem drops into the hole
-   *   out       → floats back out along the axis and gently descends
-   * Invalid shapes never enter this sequence (front-face gate in update).
+   * Socket-fitting state machine (shape sorter):
+   * DETECTED -> ALIGNING -> FLOATING -> INSERTING -> SEATED -> ACTIVATED -> OUT
    */
   private driveInsertAnim(dt: number, spec: (typeof SHAPE_SPECS)[ShapeForm]): void {
     const a = this.insertAnim;
@@ -811,24 +793,22 @@ export class GameEngine {
     const ry = puz.def.ry ?? 0;
     const fx = Math.sin(ry);
     const fz = Math.cos(ry);
-    // Enter from whichever side the player stands on (both faces work)
     const side0 = (a.startPos.x - puz.def.x) * fx + (a.startPos.z - puz.def.z) * fz;
     const dir = side0 >= 0 ? 1 : -1;
-    const holeYaw = Math.atan2(-fx * dir, -fz * dir); // facing INTO the wall
-    const axisX = puz.def.x + fx * 1.6 * dir; // axis point on the player's side
+    const holeYaw = Math.atan2(-fx * dir, -fz * dir);
+    const axisX = puz.def.x + fx * 1.6 * dir;
     const axisZ = puz.def.z + fz * 1.6 * dir;
     const groundY = this.findGroundBelow(axisX, puz.def.y + 0.8, axisZ);
     const floorY = Number.isFinite(groundY) ? groundY : a.startPos.y;
-    const hoverY = puz.def.y - spec.halfHeight; // body centred on the opening
+    const hoverY = puz.def.y - spec.halfHeight;
     const hoverX = puz.def.x + fx * 1.25 * dir;
     const hoverZ = puz.def.z + fz * 1.25 * dir;
-    const seatX = puz.def.x - fx * 0.06 * dir; // snug inside the tunnel
+    const seatX = puz.def.x - fx * 0.06 * dir;
     const seatZ = puz.def.z - fz * 0.06 * dir;
-    const seatY = hoverY; // insertion is a pure glide along the axis
+    const seatY = hoverY;
     const sil = puz.silhouette;
 
     if (a.phase === 'detect') {
-      // 🔍 Recognition: the rim shimmers while the shape is identified
       const p = THREE.MathUtils.clamp(a.t / 0.2, 0, 1);
       if (sil) sil.scale.setScalar(1 + Math.sin(p * Math.PI) * 0.1);
       this.squashY = 1.0;
@@ -836,7 +816,7 @@ export class GameEngine {
         if (sil) sil.scale.setScalar(1);
         a.phase = 'align';
         a.t = 0;
-        soundEngine.playPickup(); // magnetic lift cue
+        soundEngine.playPickup();
         this.spawnPulseRing(
           SHAPE_SPECS[puz.def.requiredShape].colorNum,
           1.4,
@@ -844,7 +824,6 @@ export class GameEngine {
         );
       }
     } else if (a.phase === 'align') {
-      // 🧲 Magnetic lift: FLOAT off the ground up to the hole's axis
       const p = THREE.MathUtils.clamp(a.t / 0.42, 0, 1);
       const e = p * p * (3 - 2 * p);
       this.pos.x = THREE.MathUtils.lerp(a.startPos.x, axisX, e);
@@ -862,12 +841,11 @@ export class GameEngine {
         a.t = 0;
       }
     } else if (a.phase === 'hover') {
-      // ⭐ FLOAT at hole height, drifting in — alignment beat
       const p = THREE.MathUtils.clamp(a.t / 0.28, 0, 1);
       const e = p * p * (3 - 2 * p);
       this.pos.x = THREE.MathUtils.lerp(axisX, hoverX, e);
       this.pos.z = THREE.MathUtils.lerp(axisZ, hoverZ, e);
-      this.pos.y = hoverY + Math.sin(a.t * 11) * 0.045; // gentle hover bob
+      this.pos.y = hoverY + Math.sin(a.t * 11) * 0.045;
       this.facingYaw = holeYaw;
       this.squashY = THREE.MathUtils.lerp(1.06, 1.0, e);
       if (sil) sil.scale.setScalar(1 + Math.sin(a.t * 18) * 0.05);
@@ -875,22 +853,19 @@ export class GameEngine {
         if (sil) sil.scale.setScalar(1);
         a.phase = 'insert';
         a.t = 0;
-        soundEngine.playInsertSlide(); // material slide into the opening
+        soundEngine.playInsertSlide();
       }
     } else if (a.phase === 'insert') {
-      // 🔑 INSERTING: glide straight through the opening into the cavity —
-      // no teleport: continuous motion along the hole's axis, snug squash
       const p = THREE.MathUtils.clamp(a.t / 0.45, 0, 1);
       const e = p * p * (3 - 2 * p);
-      this.pos.x = seatX;
+      this.pos.x = THREE.MathUtils.lerp(hoverX, seatX, e);
       this.pos.y = seatY;
       this.pos.z = THREE.MathUtils.lerp(hoverZ, seatZ, e);
       this.facingYaw = holeYaw;
-      this.squashY = THREE.MathUtils.lerp(1.0, 0.85, e); // compresses into the fit
+      this.squashY = THREE.MathUtils.lerp(1.0, 0.85, e);
       if (p >= 1) {
         a.phase = 'seated';
         a.t = 0;
-        // 💥 SEATED: heavy impact — snap + metallic ting + thud + rings + shake
         soundEngine.playSnap();
         soundEngine.playLockTing();
         soundEngine.playLand(true);
@@ -902,30 +877,27 @@ export class GameEngine {
         this.spawnPulseRing(0xd9c6a8, 1.8, new THREE.Vector3(puz.def.x, puz.def.y, puz.def.z));
         this.addShake(0.2);
         this.happyBurstTimer = 1.8;
-        logDebug(`💥 Sentado no encaixe — ${SHAPE_SPECS[puz.def.requiredShape].name}`);
+        logDebug(`Sentado no encaixe — ${SHAPE_SPECS[puz.def.requiredShape].name}`);
       }
     } else if (a.phase === 'seated') {
-      // Impact compress → settle in the resting position
       const p = THREE.MathUtils.clamp(a.t / 0.24, 0, 1);
       this.squashY = 0.85 - Math.sin(Math.min(1, a.t / 0.16) * Math.PI) * 0.17;
       this.facingYaw = holeYaw;
       if (p >= 1) {
         a.phase = 'activated';
         a.t = 0;
-        this.solvePuzzle(puz); // 🔓 mechanism engages exactly once
+        this.solvePuzzle(puz);
         this.addShake(0.14);
-        logDebug(`🔐 Mecanismo ativado por ${SHAPE_SPECS[puz.def.requiredShape].name}`);
+        logDebug(`Mecanismo ativado por ${SHAPE_SPECS[puz.def.requiredShape].name}`);
       }
     } else if (a.phase === 'activated') {
-      // ⚙️ The mechanism responds (bridge/portal) while the shape rests
-      this.squashY = 0.86 + Math.sin(a.t * 8) * 0.03; // breathing
+      this.squashY = 0.86 + Math.sin(a.t * 8) * 0.03;
       this.facingYaw = holeYaw + 0.3 * Math.min(1, a.t * 3);
       if (a.t >= 0.55) {
         a.phase = 'out';
         a.t = 0;
       }
     } else {
-      // 🕊 FLOAT OUT: glide back along the axis, then gently descend
       const p = THREE.MathUtils.clamp(a.t / 0.55, 0, 1);
       if (p < 0.55) {
         const q = p / 0.55;
@@ -953,7 +925,6 @@ export class GameEngine {
       }
     }
 
-    // ── Drive the clay rig & reactive face during the cinematic
     this.playerRig.root.position.copy(this.pos);
     this.playerRig.root.rotation.y = this.facingYaw;
     const xzScale = 1 / Math.sqrt(Math.max(0.4, this.squashY));
@@ -989,7 +960,7 @@ export class GameEngine {
         landTimer: 0,
         idleTimer: 0,
         tiredTimer: 0,
-        exertion, // effort while inserting, focused while floating
+        exertion,
         threatKind: null,
         nearCliffEdge: false,
         gazeTargetX: 0,
@@ -1000,11 +971,15 @@ export class GameEngine {
     this.mood = faceState.mood;
     this.playerRig.updateExpression(faceState);
 
-    // Contact shadow fades while floating, follows on the ground
     const shadowY = this.findGroundBelow(this.pos.x, this.pos.y + 0.1, this.pos.z);
     this.contactShadow.position.set(this.pos.x, shadowY + 0.03, this.pos.z);
     const shadowMat = this.contactShadow.material as THREE.MeshBasicNodeMaterial;
-    const airborne = a.phase === 'align' || a.phase === 'hover' || a.phase === 'insert' || a.phase === 'seated' || a.phase === 'activated';
+    const airborne =
+      a.phase === 'align' ||
+      a.phase === 'hover' ||
+      a.phase === 'insert' ||
+      a.phase === 'seated' ||
+      a.phase === 'activated';
     shadowMat.opacity = THREE.MathUtils.damp(shadowMat.opacity, airborne ? 0.18 : 0.55, 8, dt);
   }
 
@@ -1028,23 +1003,22 @@ export class GameEngine {
   private update(dt: number): void {
     this.elapsed += dt;
 
-    // ── Self-heal: a single NaN anywhere would blank the whole render
-    // (NaN camera matrix → only the clear colour survives). Reset safely.
+    // Self-heal non-finite positions/velocities/camera
     if (!Number.isFinite(this.pos.x) || !Number.isFinite(this.pos.y) || !Number.isFinite(this.pos.z)) {
       const sp = this.currentRoom.spawn;
       this.pos.set(sp.x, sp.y + 0.5, sp.z);
       this.vel.set(0, 0, 0);
-      logDebug('⚠️ pos NaN → respawn no Ponto A');
+      logDebug('pos NaN → respawn no Ponto A');
     }
     if (!Number.isFinite(this.vel.x) || !Number.isFinite(this.vel.y) || !Number.isFinite(this.vel.z)) {
       this.vel.set(0, 0, 0);
-      logDebug('⚠️ vel NaN → zerada');
+      logDebug('vel NaN → zerada');
     }
     if (!Number.isFinite(this.cameraYaw) || !Number.isFinite(this.cameraPitch) || !Number.isFinite(this.camArm)) {
       this.cameraYaw = 0;
       this.cameraPitch = 0.374;
       this.camArm = 14.5;
-      logDebug('⚠️ câmara NaN → reset');
+      logDebug('câmara NaN → reset');
     }
 
     if (this.portalCooldown > 0) this.portalCooldown -= dt;
@@ -1065,22 +1039,18 @@ export class GameEngine {
 
     const spec = SHAPE_SPECS[this.currentShape];
 
-    // 🔑 Key-insertion cinematic (shape sorter): the matching shape slides
-    // into the hole, locks the mechanism, then ejects back out.
+    // Key-insertion cinematic (shape sorter)
     if (this.insertAnim) {
       this.driveInsertAnim(dt, spec);
-      this.updatePulseWaves(dt); // rings spawned by the cinematic must animate & dispose
+      this.updatePulseWaves(dt);
       this.updateCamera(dt);
-      // Cinematic push-in toward the hole during the insertion
-      this.insertPush = THREE.MathUtils.damp(
-        this.insertPush,
-        this.insertAnim.phase === 'out' ? 0 : 6.5,
-        5,
-        dt
-      );
+      const pushGoal = this.insertAnim && this.insertAnim.phase !== 'out' ? 6.5 : 0;
+      this.insertPush = THREE.MathUtils.damp(this.insertPush, pushGoal, 5, dt);
       if (this.insertPush > 0.05) {
         this.camera.fov = this.currentFov - this.insertPush;
         this.camera.updateProjectionMatrix();
+      } else if (!this.insertAnim) {
+        this.insertPush = 0;
       }
       this.hudEmitTimer += dt;
       if (this.hudEmitTimer >= 0.08) {
@@ -1122,7 +1092,6 @@ export class GameEngine {
       const ny = this.input.moveY / rawLen;
 
       if (this.perspective === 'side25d') {
-        // Crisp 2.5D side-scroller alignment (left/right along X, slight depth step along Z)
         moveWorldX = nx * mag;
         moveWorldZ = -ny * mag * 0.55;
       } else {
@@ -1154,7 +1123,6 @@ export class GameEngine {
       this.facingYaw += diff * Math.min(1, dt * 12);
       glanceTarget = THREE.MathUtils.clamp(diff * 1.4, -1, 1);
     } else if (this.idleTimer > 1.0 && this.idleTimer <= 4.2) {
-      // Subtle curious glance while standing idle
       glanceTarget = Math.sin(this.elapsed * 0.9) * 0.45;
     }
     this.turnGlance = THREE.MathUtils.damp(this.turnGlance, glanceTarget, 10, dt);
@@ -1218,7 +1186,6 @@ export class GameEngine {
     }
 
     if (this.noclip) {
-      // Dev fly mode: hold Space to rise, Ctrl to sink, pass through all geometry
       const fly = (this.input.jumpHeld ? 1 : 0) - (this.input.crouchHeld ? 1 : 0);
       this.vel.y = THREE.MathUtils.damp(this.vel.y, fly * 16, 9, dt);
       this.pos.x += this.vel.x * dt;
@@ -1230,7 +1197,6 @@ export class GameEngine {
     } else {
       // Gravity & Star Glide
       if (this.isWallWalking) {
-        // Triangle climbs smoothly upward when pushing forward/holding jump
         const climbInput = Math.max(0, mag) + (this.input.jumpHeld ? 0.85 : 0);
         this.vel.y = climbInput > 0.15 ? 7.8 : -1.2;
       } else {
@@ -1244,7 +1210,7 @@ export class GameEngine {
         }
       }
 
-      // Integrate & Resolve Collisions against 1 km² floor + room blocks
+      // Integrate & Resolve Collisions against room floor + blocks
       const wasGrounded = this.grounded;
       const preLandingVelY = this.vel.y;
       this.resolveCollisions(dt, spec.radius, spec.halfHeight * 2, mag > 0.15);
@@ -1252,25 +1218,24 @@ export class GameEngine {
       if (!wasGrounded && this.grounded && preLandingVelY < -2.2) {
         const heavy = this.isStomping || this.currentShape === 'cube' || preLandingVelY < -11;
         this.squashY = heavy ? 0.56 : 0.68;
-        this.landTimer = heavy ? 0.11 : 0.085; // 4-6 frames of crisp landing impact
+        this.landTimer = heavy ? 0.11 : 0.085;
         soundEngine.playLand(heavy);
         this.addShake(heavy ? 0.15 : 0.05);
         if (this.isStomping) {
           this.spawnPulseRing(SHAPE_SPECS.cube.colorNum, 3.6);
         } else {
-          // Soft dust puff on landing
           this.spawnPulseRing(0xd9c6a8, heavy ? 2.1 : 1.3);
         }
         this.isStomping = false;
       }
     }
 
-    // World 1 km² bounds clamp (±495m)
+    // World bounds clamp
     const bound = this.currentRoom.worldHalfExtent - 4;
     this.pos.x = THREE.MathUtils.clamp(this.pos.x, -bound, bound);
     this.pos.z = THREE.MathUtils.clamp(this.pos.z, -bound, bound);
 
-    // Update Puzzles, Bridges, Totems, Enemies, Sparks, Portal
+    // Update Puzzles, Bridges, Secret Door, Totems, Enemies, Sparks, Portal, Glints
     this.updatePuzzlesAndBridges(dt);
     this.updateSecretDoor(dt);
     this.updateTotems(dt);
@@ -1344,7 +1309,7 @@ export class GameEngine {
     const xzScale = 1 / Math.sqrt(Math.max(0.4, this.squashY));
     this.playerRig.bodyHolder.scale.set(xzScale, this.squashY, xzScale);
 
-    // True center-pivot rolling for Sphere (face stays glued on the ball and rolls with it)
+    // True center-pivot rolling for Sphere
     if (this.currentShape === 'sphere') {
       if (horizSpeed > 0.35) {
         this.rollAngle += (horizSpeed / 0.68) * dt;
@@ -1366,7 +1331,7 @@ export class GameEngine {
     this.playerRig.setActiveForm(this.currentShape, this.morphAnim);
     this.playerRig.updateExpression(faceState);
 
-    // Contact shadow grounding (tracks floor or top of block beneath player)
+    // Contact shadow grounding
     const shadowY = this.findGroundBelow(this.pos.x, this.pos.y + 0.1, this.pos.z);
     this.contactShadow.position.set(this.pos.x, shadowY + 0.03, this.pos.z);
     const heightAboveGround = Math.max(0, this.pos.y - shadowY);
@@ -1377,24 +1342,23 @@ export class GameEngine {
       0.52 - heightAboveGround * 0.04
     );
 
-    // Dev: player collider wireframe follows the body
+    // Dev: player collider wireframe
     if (this.playerWire && this.debugCollidersVisible) {
       const wh = spec.halfHeight * 2;
       this.playerWire.scale.set(spec.radius * 2, wh, spec.radius * 2);
       this.playerWire.position.set(this.pos.x, this.pos.y + wh / 2, this.pos.z);
     }
 
-    // Keep Directional Sun Shadow Frustum centered around player across the 1 km² room
+    // Keep Directional Sun Shadow Frustum centered around player
     this.keyLight.position.set(this.pos.x + 26, this.pos.y + 42, this.pos.z + 22);
     this.keyLight.target.position.copy(this.pos);
 
-    // Diagnostics: camera/player state once per second (shown on-screen)
     this.camLogT += dt;
     if (this.camLogT >= 1) {
       this.camLogT = 0;
       const c = this.camera.position;
       logDebug(
-        `📷 cam(${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}) · look(${this.camLook.x.toFixed(1)},${this.camLook.y.toFixed(1)},${this.camLook.z.toFixed(1)}) · pos(${this.pos.x.toFixed(1)},${this.pos.y.toFixed(1)},${this.pos.z.toFixed(1)}) · vy ${this.vel.y.toFixed(1)} · filhos ${this.roomGroup.children.length} · fps ${this.fpsEma.toFixed(0)}`
+        `cam(${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}) · look(${this.camLook.x.toFixed(1)},${this.camLook.y.toFixed(1)},${this.camLook.z.toFixed(1)}) · pos(${this.pos.x.toFixed(1)},${this.pos.y.toFixed(1)},${this.pos.z.toFixed(1)}) · vy ${this.vel.y.toFixed(1)} · filhos ${this.roomGroup.children.length} · fps ${this.fpsEma.toFixed(0)}`
       );
     }
 
@@ -1417,7 +1381,6 @@ export class GameEngine {
     for (const en of this.runtimeEnemies) {
       const dist = Math.hypot(this.pos.x - en.x, this.pos.z - en.z);
       if (dist < 6.4 && Math.abs(this.pos.y - en.y) < 3.0) {
-        // Strong Cube form feels angry/dominant near enemies; agile forms feel scared!
         return this.currentShape === 'cube' ? 'angry' : 'scared';
       }
     }
@@ -1434,7 +1397,6 @@ export class GameEngine {
   }
 
   private computeDynamicGaze(nearCliffEdge: boolean): { x: number; y: number } {
-    // Pupils look toward nearest enemy, spike, collectible spark, or totem BEFORE head turns
     let targetX: number | null = null;
     let targetY: number | null = null;
     let targetZ: number | null = null;
@@ -1479,7 +1441,6 @@ export class GameEngine {
       const dx = targetX - this.pos.x;
       const dz = targetZ - this.pos.z;
       const len = Math.max(0.01, Math.hypot(dx, dz));
-      // Project target vector onto character local right & forward axes
       const rightX = Math.cos(this.facingYaw);
       const rightZ = -Math.sin(this.facingYaw);
       const fwdX = Math.sin(this.facingYaw);
@@ -1505,8 +1466,6 @@ export class GameEngine {
   }
 
   private resolveCollisions(dt: number, radius: number, height: number, pushingMove: boolean): void {
-    // Snapshot last frame's grounded state: this.grounded is reset below, but the
-    // pushable-block branches need to know the player was standing on something.
     const prevGrounded = this.grounded;
     this.grounded = false;
     this.isWallWalking = false;
@@ -1567,7 +1526,7 @@ export class GameEngine {
     // Move Y
     this.pos.y += this.vel.y * dt;
 
-    // 1 km² Floor plane at y = 0
+    // Floor plane at y = 0
     if (this.pos.y <= 0) {
       this.pos.y = 0;
       if (this.vel.y < 0) this.vel.y = 0;
@@ -1638,7 +1597,6 @@ export class GameEngine {
         soundEngine.playLand(true);
         this.spawnPulseRing(SHAPE_SPECS.cube.colorNum, 3.2);
       }
-      // Check pressure plates nearby
       for (const puz of this.runtimePuzzles) {
         if (puz.solved || puz.def.kind !== 'pressure_plate') continue;
         const dist = Math.hypot(this.pos.x - puz.def.x, this.pos.z - puz.def.z);
@@ -1657,13 +1615,11 @@ export class GameEngine {
         }
       }
     } else if (this.currentShape === 'sphere') {
-      // Elastic burst roll dash
       this.vel.x += Math.sin(this.facingYaw) * 10;
       this.vel.z += Math.cos(this.facingYaw) * 10;
       this.squashY = 0.78;
       soundEngine.playJump('sphere');
     } else if (this.currentShape === 'triangle') {
-      // Quick upward hop
       if (this.grounded || this.isWallWalking) {
         this.vel.y = 11.5 * this.jumpMult;
         this.grounded = false;
@@ -1673,7 +1629,7 @@ export class GameEngine {
   }
 
   private solvePuzzle(puz: RuntimePuzzle): void {
-    if (puz.solved) return; // trigger exactly once
+    if (puz.solved) return;
     puz.solved = true;
     this.happyBurstTimer = 1.6;
     soundEngine.playPuzzleSolve();
@@ -1695,7 +1651,6 @@ export class GameEngine {
       (puz.core.material as THREE.MeshToonNodeMaterial).color.setHex(0xf4c542);
     }
     if (puz.def.kind === 'shape_socket' && puz.silhouette) {
-      // Mechanism engaged: the hole's rim locks gold
       (puz.silhouette.material as THREE.MeshToonNodeMaterial).color.setHex(0xf4c542);
     }
 
@@ -1705,7 +1660,6 @@ export class GameEngine {
     this.emitHud();
   }
 
-  /** Turns the exit portal cyan/gold and marks it usable. */
   private setPortalUnlockedVisual(): void {
     this.portalUnlocked = true;
     if (this.portalObj) {
@@ -1742,7 +1696,6 @@ export class GameEngine {
   }
 
   private updatePuzzlesAndBridges(dt: number): void {
-    // Smoothly raise lifting bridges when active
     for (const b of this.runtimeBlocks) {
       if (b.col.kind === 'bridge_lift') {
         const goalY = b.col.active ? b.baseY : b.baseY - 3.6;
@@ -1751,7 +1704,6 @@ export class GameEngine {
       }
     }
 
-    // Cube standing directly on pressure plate also triggers after brief heavy press
     for (const puz of this.runtimePuzzles) {
       if (puz.def.kind === 'resonance_crystal' && puz.core && puz.ring) {
         puz.core.rotation.y += dt * (puz.solved ? 2.4 : 0.9);
@@ -1769,10 +1721,8 @@ export class GameEngine {
           this.solvePuzzle(puz);
         }
       } else if (puz.def.kind === 'shape_socket') {
-        // ── Encaixe perfeito: ONLY the matching shape completes the socket
         if (puz.emblem) {
           if (puz.solved) {
-            // The mini-shape drops into the hole and locks there
             puz.emblem.position.y = THREE.MathUtils.damp(puz.emblem.position.y, 0.02, 7, dt);
             puz.emblem.position.z = THREE.MathUtils.damp(puz.emblem.position.z, 0.08, 7, dt);
             puz.emblem.rotation.y += dt * 0.7;
@@ -1784,15 +1734,13 @@ export class GameEngine {
 
         if (!puz.solved) {
           if ((puz.rejectCd ?? 0) > 0) puz.rejectCd = (puz.rejectCd ?? 0) - dt;
-          // Only the FRONT face of the wall counts: face up to the hole first
           const ry = puz.def.ry ?? 0;
           const fx = Math.sin(ry);
           const fz = Math.cos(ry);
           const dx = this.pos.x - puz.def.x;
           const dz = this.pos.z - puz.def.z;
-          const side = dx * fx + dz * fz; // signed distance to the wall face
+          const side = dx * fx + dz * fz;
           const lat = Math.sqrt(Math.max(0, dx * dx + dz * dz - side * side));
-          // BOTH faces work: approach from either side of the wall
           const onFace =
             Math.abs(side) > 0.7 &&
             Math.abs(side) < 3.2 &&
@@ -1800,7 +1748,6 @@ export class GameEngine {
             Math.abs(this.pos.y + 0.7 - puz.def.y) < 2.0;
           if (onFace) {
             if (this.currentShape === puz.def.requiredShape) {
-              // 🔑 Exact match → start the key-insertion cinematic
               if (!this.insertAnim) {
                 this.insertAnim = { puz, t: 0, phase: 'detect', startPos: this.pos.clone() };
                 this.input.jumpPressed = false;
@@ -1808,13 +1755,12 @@ export class GameEngine {
                 this.input.copyPressed = false;
                 this.vel.set(0, 0, 0);
                 this.grounded = false;
-                soundEngine.playDetectChime(); // 🔍 recognition shimmer
+                soundEngine.playDetectChime();
                 logDebug(
-                  `🔍 Forma reconhecida — ${SHAPE_SPECS[puz.def.requiredShape].name} alinha com o buraco`
+                  `Forma reconhecida — ${SHAPE_SPECS[puz.def.requiredShape].name} alinha com o buraco`
                 );
               }
             } else if ((puz.rejectCd ?? 0) <= 0) {
-              // ✗ Wrong shape: thunk + red flash + gentle push-back (no completion)
               puz.rejectCd = 0.7;
               soundEngine.playReject();
               this.spawnPulseRing(0xe63946, 1.5, new THREE.Vector3(puz.def.x, puz.def.y, puz.def.z));
@@ -1823,7 +1769,7 @@ export class GameEngine {
               const rl = Math.max(0.01, Math.hypot(rx, rz));
               this.vel.x = (rx / rl) * 5.5;
               this.vel.z = (rz / rl) * 5.5;
-              logDebug(`✗ Encaixe recusado — este buraco só aceita ${SHAPE_SPECS[puz.def.requiredShape].name}`);
+              logDebug(`Encaixe recusado — aceita ${SHAPE_SPECS[puz.def.requiredShape].name}`);
             }
           }
         }
@@ -1831,11 +1777,6 @@ export class GameEngine {
     }
   }
 
-  /**
-   * Secret heavy door: walking into the square hole in the wall triggers the
-   * slab to grind slowly upward (damped so it feels heavy), unlocking the
-   * portal behind it when the room has no regular puzzles.
-   */
   private updateSecretDoor(dt: number): void {
     const def = this.currentRoom.secretDoor;
     if (!def) return;
@@ -1843,7 +1784,6 @@ export class GameEngine {
     const door = this.runtimeBlocks.find((b) => b.col.id === def.doorBlockId);
     if (!door) return;
 
-    // 1. Entering the square hole fires the trigger
     if (!this.secretDoorOpen) {
       const spec = SHAPE_SPECS[this.currentShape];
       const t = def.trigger;
@@ -1857,7 +1797,6 @@ export class GameEngine {
         this.addShake(0.1);
         this.happyBurstTimer = 1.2;
         logDebug('Porta secreta abriu');
-        // No puzzles in this room → the portal behind the door unlocks with it
         if (this.runtimePuzzles.length === 0) {
           this.setPortalUnlockedVisual();
         }
@@ -1865,14 +1804,12 @@ export class GameEngine {
       }
     }
 
-    // 2. Slow heavy grind upward (lambda 1.5 ≈ 2s to fully open)
     if (this.secretDoorOpen) {
       const lift = 8.2;
       const goalY = door.baseY + lift;
       if (door.col.y < goalY - 0.01) {
         door.col.y = THREE.MathUtils.damp(door.col.y, goalY, 1.5, dt);
         door.mesh.position.y = door.col.y;
-        // Subtle stone rumble while sliding
         door.mesh.position.x = door.col.x + Math.sin(this.elapsed * 47) * 0.014;
       } else if (door.mesh.position.x !== door.col.x) {
         door.mesh.position.x = door.col.x;
@@ -1891,7 +1828,6 @@ export class GameEngine {
 
   private updateEnemies(dt: number): void {
     for (const en of this.runtimeEnemies) {
-      // ── Stun (stomped): wobble in place, no movement, no damage
       if (en.stunTimer > 0) {
         en.stunTimer -= dt;
         const wob = Math.sin(this.elapsed * 22) * 0.28 * Math.min(1, en.stunTimer);
@@ -1908,18 +1844,18 @@ export class GameEngine {
       const ai = ENEMY_AI[en.def.kind];
       const verticalOk = Math.abs(this.pos.y - en.y) < 4;
 
-      // ── State machine: patrol → chase → return
+      // State machine: patrol -> chase -> return
       if (en.state === 'patrol') {
         if (verticalOk && dist < ai.detect) {
           en.state = 'chase';
           en.alertTimer = 1.1;
           soundEngine.playAlert();
-          logDebug(`👾 ${en.def.kind} entrou em perseguição`);
+          logDebug(`${en.def.kind} entrou em perseguição`);
         }
       } else if (en.state === 'chase') {
         if (!verticalOk || dist > ai.lose) {
           en.state = 'return';
-          logDebug(`👾 ${en.def.kind} perdeu o alvo`);
+          logDebug(`${en.def.kind} perdeu o alvo`);
         }
       } else if (en.state === 'return') {
         const hx = en.homeX - en.x;
@@ -1933,7 +1869,6 @@ export class GameEngine {
 
       if (en.alertTimer > 0) en.alertTimer -= dt;
 
-      // ── Movement per state
       let mvx = 0;
       let mvz = 0;
       if (en.state === 'patrol') {
@@ -1965,16 +1900,16 @@ export class GameEngine {
         const nx = dx / dist;
         const nz = dz / dist;
         if (en.def.kind === 'rolling_orb') {
-          // Drifting chase: velocity lerps toward the player (can't turn on a dime)
           en.vx = THREE.MathUtils.damp(en.vx, nx * ai.chaseSpeed, 3.2, dt);
           en.vz = THREE.MathUtils.damp(en.vz, nz * ai.chaseSpeed, 3.2, dt);
         } else if (en.def.kind === 'pyramid_hopper') {
-          // Burst hops: lunges in quick succession with brief pauses
           const burst = Math.sin(this.elapsed * 4.2 + en.phase) > 0.15 ? 1 : 0.1;
           en.vx = nx * ai.chaseSpeed * burst;
           en.vz = nz * ai.chaseSpeed * burst;
+        } else if (en.def.kind === 'spiky_crawler') {
+          en.vx = THREE.MathUtils.damp(en.vx, nx * ai.chaseSpeed, 5.5, dt);
+          en.vz = THREE.MathUtils.damp(en.vz, nz * ai.chaseSpeed, 5.5, dt);
         } else {
-          // cube_sentinel: heavy steady march
           en.vx = nx * ai.chaseSpeed;
           en.vz = nz * ai.chaseSpeed;
         }
@@ -1995,7 +1930,6 @@ export class GameEngine {
         en.visual.group.rotation.y = Math.atan2(mvx, mvz);
       }
 
-      // ── Anime alert mark "!" (pops in, visible while chasing)
       if (en.visual.alertMark) {
         const show = en.state === 'chase';
         en.visual.alertMark.visible = show;
@@ -2006,8 +1940,26 @@ export class GameEngine {
         }
       }
 
-      // ── Kind-specific animation
-      if (en.def.kind === 'pyramid_hopper') {
+      // Kind-specific animation
+      if (en.def.kind === 'spiky_crawler') {
+        const crawlSpeed = Math.max(2.2, Math.hypot(mvx, mvz) || en.def.speed);
+        if (en.visual.crawlerSegments) {
+          for (const seg of en.visual.crawlerSegments) {
+            const w = this.elapsed * crawlSpeed * 2.8 - seg.phaseOffset;
+            seg.group.position.y = seg.baseY + Math.sin(w) * 0.036;
+            seg.group.position.x = Math.sin(w * 0.5) * 0.04;
+            seg.group.rotation.y = Math.cos(w * 0.5) * 0.06;
+            seg.group.rotation.x = Math.cos(w) * 0.04;
+          }
+        }
+        if (en.visual.crawlerLegs) {
+          for (const leg of en.visual.crawlerLegs) {
+            const g = this.elapsed * crawlSpeed * 4.2 + leg.phaseOffset;
+            leg.pivot.rotation.x = Math.sin(g) * 0.42;
+            leg.pivot.rotation.z = leg.side * Math.max(0, Math.cos(g)) * 0.14;
+          }
+        }
+      } else if (en.def.kind === 'pyramid_hopper') {
         const hop = Math.abs(Math.sin(this.elapsed * 3.8 + en.phase));
         en.y = en.def.startY + hop * 1.6;
         const sc = 1 + hop * 0.14;
@@ -2019,19 +1971,19 @@ export class GameEngine {
 
       en.visual.group.position.set(en.x, en.y, en.z);
 
-      // Player collision (stunned enemies are harmless)
+      // Player collision (spiky_crawler cannot be stomped safely because of crystal dorsal spikes)
       const distHoriz = Math.hypot(this.pos.x - en.x, this.pos.z - en.z);
       const distVert = Math.abs(this.pos.y - en.y);
-      if (distHoriz < 1.35 && distVert < 1.45) {
-        if (this.vel.y < -3 && this.pos.y > en.y + 0.75) {
-          // Stomp: bounce off the head and stun the enemy
+      const hitRadius = en.def.kind === 'spiky_crawler' ? 1.55 : 1.35;
+      if (distHoriz < hitRadius && distVert < 1.45) {
+        if (en.def.kind !== 'spiky_crawler' && this.vel.y < -3 && this.pos.y > en.y + 0.75) {
           this.vel.y = 12.5;
           this.squashY = 1.3;
           en.stunTimer = 1.5;
           soundEngine.playLand(true);
           this.spawnPulseRing(0xf4c542, 2.6, new THREE.Vector3(en.x, en.y + 0.9, en.z));
           this.addShake(0.12);
-          logDebug('👾 Inimigo atordoado (pisão)');
+          logDebug('Inimigo atordoado (pisão)');
         } else if (this.hurtCooldown <= 0) {
           this.damagePlayer(this.pos.x - en.x, this.pos.z - en.z);
         }
@@ -2039,7 +1991,6 @@ export class GameEngine {
     }
   }
 
-  /** Twinkling anime star glints billboarded on the chrome spike tips. */
   private updateSpikeGlints(dt: number): void {
     if (this.spikeGlints.length === 0) return;
     this.spikeGlintTime += dt;
@@ -2123,7 +2074,7 @@ export class GameEngine {
       if (!p) return;
       const d = Math.hypot(this.pos.x - p.x, this.pos.z - p.z);
       if (d < 2.2 && Math.abs(this.pos.y - p.y) < 2.5) {
-        this.portalCooldown = 3; // suppress duplicate triggers before the room switch
+        this.portalCooldown = 3;
         soundEngine.playPortal();
         this.roomCompletedBanner = true;
         this.emitHud();
@@ -2155,10 +2106,6 @@ export class GameEngine {
     }
   }
 
-  /**
-   * Ray vs the world's AABB colliders (slab method, margin-expanded).
-   * Returns the nearest hit distance in [0, maxT], or maxT when unobstructed.
-   */
   private rayWorld(
     ox: number,
     oy: number,
@@ -2234,46 +2181,29 @@ export class GameEngine {
     return best;
   }
 
-  /**
-   * Cinematic adaptive camera — Mario 64 × GTA V × 3D platformers:
-   *  · Spherical orbit (yaw + pitch) with a smooth independent look target
-   *  · Auto-follow: eases to sit BEHIND the player while running forward
-   *    (only when running away from the camera — never fights S/strafe)
-   *  · Look-ahead lead: the aim point glides toward the movement direction
-   *  · Adaptive pitch: looks further down while falling hard
-   *  · Speed-based distance + FOV kick (existing feel)
-   *  · Spring-arm collision: ray from the head to the desired position
-   *    against world AABBs — fast pull-in, slow push-out (GTA V style),
-   *    never clipping through walls
-   *  · Ground clamp: never dips below the terrain
-   *  · Manual Q/Z/C + drag (yaw AND pitch) pause the auto-follow for 3 s
-   */
   private updateCamera(dt: number): void {
     const headX = this.pos.x;
     const headY = this.pos.y + 1.15;
     const headZ = this.pos.z;
     const speed = Math.hypot(this.vel.x, this.vel.z);
 
-    // ── Auto-follow yaw (Mario 64 lag-behind), gated to forward running
     if (this.camManualTimer > 0) this.camManualTimer -= dt;
     if (this.perspective === 'adventure3d' && this.camManualTimer <= 0 && this.grounded && speed > 1.6) {
-      // Camera forward (into the screen) = −offset direction
       const fwdDot = -(this.vel.x * Math.sin(this.cameraYaw) + this.vel.z * Math.cos(this.cameraYaw));
       if (fwdDot > 0) {
         const behindYaw = Math.atan2(-this.vel.x, -this.vel.z);
-        let dyaw = (((behindYaw - this.cameraYaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) %
-          (Math.PI * 2) -
+        const dyaw =
+          (((behindYaw - this.cameraYaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) %
+            (Math.PI * 2) -
           Math.PI;
-        this.cameraYaw += dyaw * (1 - Math.exp(-1.35 * dt)); // lazy swing — slower than the player
+        this.cameraYaw += dyaw * (1 - Math.exp(-1.35 * dt));
       }
     }
 
-    // ── Adaptive pitch: look further down while falling hard
     let pitchDyn = 0;
     if (this.vel.y < -6) pitchDyn = Math.min(0.16, (-this.vel.y - 6) * 0.014);
     const pitch = THREE.MathUtils.clamp(this.cameraPitch + pitchDyn, 0.1, 1.12);
 
-    // ── Look target: head + smoothed look-ahead lead, then smoothed again
     _camTarget.set(headX, headY, headZ);
     if (this.perspective === 'adventure3d') {
       const leadLen = Math.min(1.8, speed * 0.19);
@@ -2289,7 +2219,6 @@ export class GameEngine {
     this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _camTarget.y, 9, dt);
     this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _camTarget.z, 9, dt);
 
-    // ── Desired orbit position per perspective
     let targetFov = 54;
     if (this.perspective === 'side25d') {
       targetFov = 36;
@@ -2305,7 +2234,6 @@ export class GameEngine {
       );
     } else {
       targetFov = 54;
-      // Distance grows slightly with speed (GTA V feel), override kept for dev
       const dist = (this.camDistOverride ?? 14.5) * (1 + Math.min(0.14, speed * 0.011));
       const cosP = Math.cos(pitch);
       _camDesiredPos.set(
@@ -2315,7 +2243,6 @@ export class GameEngine {
       );
     }
 
-    // ── Sanitize: non-finite targets would blank the frame — safe fallback
     if (!Number.isFinite(_camDesiredPos.x + _camDesiredPos.y + _camDesiredPos.z)) {
       _camDesiredPos.set(
         headX + Math.sin(this.cameraYaw) * 13.5,
@@ -2329,18 +2256,16 @@ export class GameEngine {
     if (!Number.isFinite(this.camArm)) this.camArm = 14.5;
     if (!Number.isFinite(this.camLead.x) || !Number.isFinite(this.camLead.z)) this.camLead.set(0, 0, 0);
 
-    // ── Spring-arm collision: head → desired, pull in front of world AABBs
     let armX = _camDesiredPos.x - headX;
     let armY = _camDesiredPos.y - headY;
     let armZ = _camDesiredPos.z - headZ;
-    let armLen = Math.hypot(armX, armY, armZ);
+    const armLen = Math.hypot(armX, armY, armZ);
     if (armLen > 0.001) {
       armX /= armLen;
       armY /= armLen;
       armZ /= armLen;
       const hitT = this.rayWorld(headX, headY, headZ, armX, armY, armZ, armLen);
-      const armTarget = hitT < armLen ? Math.max(hitT - 0.35, 0.05) : armLen;
-      // Fast pull-in, slow push-out — the classic GTA V arm behaviour
+      const armTarget = hitT < armLen ? Math.max(hitT - 0.35, 2.0) : armLen;
       const lambda = armTarget < this.camArm ? 14 : 4.5;
       this.camArm = THREE.MathUtils.damp(this.camArm, armTarget, lambda, dt);
       _camDesiredPos.set(
@@ -2350,36 +2275,28 @@ export class GameEngine {
       );
     }
 
-    // ── Ground clamp: never sink below the terrain
     const groundAtCam = this.findGroundBelow(_camDesiredPos.x, _camDesiredPos.y + 2.5, _camDesiredPos.z);
     if (Number.isFinite(groundAtCam)) {
       _camDesiredPos.y = Math.max(_camDesiredPos.y, groundAtCam + 0.55);
     }
 
-    // ── Game feel: speed-based FOV kick (sense of velocity)
     targetFov += Math.min(6, speed * 0.42);
-    if (this.vel.y < -8) targetFov += Math.min(4, (-this.vel.y - 8) * 0.3); // fall kick
+    if (this.vel.y < -8) targetFov += Math.min(4, (-this.vel.y - 8) * 0.3);
     if (this.fovOverride !== null) targetFov = this.fovOverride;
 
     if (dt >= 1) {
-      // Teleport / room load: snap everything
       this.camera.position.copy(_camDesiredPos);
       this.currentFov = targetFov;
       this.camLook.copy(_camTarget);
       this.camArm = armLen;
       this.camLead.set(0, 0, 0);
     } else {
-      // Smooth position — horizontal LAGS behind the character (trailing:
-      // the camera is slower than the player, ~2 m at 10 m/s), vertical
-      // stays a touch tighter so jumps and falls stay readable
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camDesiredPos.x, 5.0, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camDesiredPos.z, 5.0, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camDesiredPos.y, 8.0, dt);
       this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov, 7.0, dt);
     }
 
-    // ── Safety clamp: if damping swept the camera past geometry (corner
-    // cutting on fast yaw turns), pull it back in front of the first wall
     {
       const sx = this.camera.position.x - headX;
       const sy = this.camera.position.y - headY;
@@ -2398,7 +2315,6 @@ export class GameEngine {
       }
     }
 
-    // Game feel: decaying camera shake
     if (this.shakeAmp > 0.002) {
       const st = this.elapsed * 31;
       this.camera.position.x += Math.sin(st) * this.shakeAmp;
@@ -2421,7 +2337,6 @@ export class GameEngine {
     prompt: string | null;
     copyTarget: { shape: ShapeForm; label: string } | null;
   } {
-    // Check nearby Copyable Totem or Enemy
     let bestCopy: { shape: ShapeForm; label: string } | null = null;
     let bestDist = 4.4;
     for (const t of this.runtimeTotems) {
@@ -2445,7 +2360,6 @@ export class GameEngine {
       return { prompt: `Toque em Copiar (E) → ${bestCopy.label}`, copyTarget: bestCopy };
     }
 
-    // Check nearby Puzzle
     for (const puz of this.runtimePuzzles) {
       if (puz.solved) continue;
       const d = Math.hypot(this.pos.x - puz.def.x, this.pos.z - puz.def.z);
@@ -2475,7 +2389,6 @@ export class GameEngine {
       }
     }
 
-    // Check Secret Door (square hole carved into the wall)
     const sd = this.currentRoom.secretDoor;
     if (sd) {
       const d = Math.hypot(this.pos.x - sd.trigger.x, this.pos.z - sd.trigger.z);
@@ -2493,7 +2406,6 @@ export class GameEngine {
       }
     }
 
-    // Check Portal (empty test rooms have none)
     if (this.currentRoom.portal) {
       const pd = Math.hypot(
         this.pos.x - this.currentRoom.portal.x,
@@ -2513,7 +2425,7 @@ export class GameEngine {
   }
 
   // ═══════════════════════════════════════════════════════════════════
-  // Developer menu API — everything the DEV panel can drive
+  // Developer menu API
   // ═══════════════════════════════════════════════════════════════════
 
   public setGodMode(v: boolean): void {
@@ -2586,20 +2498,25 @@ export class GameEngine {
   public getRoomPois(): Array<{ label: string; x: number; y: number; z: number }> {
     const def = this.currentRoom;
     const pois: Array<{ label: string; x: number; y: number; z: number }> = [
-      { label: '📍 Ponto A (spawn)', x: def.spawn.x, y: def.spawn.y, z: def.spawn.z },
+      { label: 'Ponto A (spawn)', x: def.spawn.x, y: def.spawn.y, z: def.spawn.z },
     ];
     if (def.portal) {
-      pois.push({ label: '🚪 Portal (Ponto B)', x: def.portal.x, y: def.portal.y, z: def.portal.z });
+      pois.push({ label: 'Portal (Ponto B)', x: def.portal.x, y: def.portal.y, z: def.portal.z });
     }
-    for (const t of def.totems) pois.push({ label: `🗿 ${t.label}`, x: t.x, y: t.y, z: t.z });
-    for (const p of def.puzzles) pois.push({ label: `🧩 ${p.label}`, x: p.x, y: p.y, z: p.z });
+    for (const t of def.totems) pois.push({ label: t.label, x: t.x, y: t.y, z: t.z });
+    for (const p of def.puzzles) pois.push({ label: p.label, x: p.x, y: p.y, z: p.z });
     if (def.secretDoor) {
-      pois.push({ label: '🕳️ Buraco quadrado', x: def.secretDoor.trigger.x, y: def.secretDoor.trigger.y, z: def.secretDoor.trigger.z });
+      pois.push({
+        label: 'Buraco quadrado',
+        x: def.secretDoor.trigger.x,
+        y: def.secretDoor.trigger.y,
+        z: def.secretDoor.trigger.z,
+      });
       const door = def.blocks.find((b) => b.id === def.secretDoor!.doorBlockId);
-      if (door) pois.push({ label: '🚪 Porta secreta', x: door.x, y: door.y, z: door.z });
+      if (door) pois.push({ label: 'Porta secreta', x: door.x, y: door.y, z: door.z });
     }
-    for (const e of def.enemies) pois.push({ label: `👾 ${e.id}`, x: e.startX, y: e.startY, z: e.startZ });
-    for (const s of def.sparks) pois.push({ label: `✨ ${s.id}`, x: s.x, y: s.y, z: s.z });
+    for (const e of def.enemies) pois.push({ label: e.id, x: e.startX, y: e.startY, z: e.startZ });
+    for (const s of def.sparks) pois.push({ label: s.id, x: s.x, y: s.y, z: s.z });
     return pois;
   }
 
@@ -2674,7 +2591,11 @@ export class GameEngine {
   public spawnEnemyAt(kind: EnemyKind): void {
     if (!this.textures || !this.roomGroup) return;
     const copyShape: ShapeForm =
-      kind === 'cube_sentinel' ? 'cube' : kind === 'pyramid_hopper' ? 'triangle' : 'sphere';
+      kind === 'cube_sentinel'
+        ? 'cube'
+        : kind === 'pyramid_hopper' || kind === 'spiky_crawler'
+          ? 'triangle'
+          : 'sphere';
     const groundY = this.findGroundBelow(this.pos.x, this.pos.y + 0.2, this.pos.z);
     const visual = createEnemyMesh(kind, this.textures);
     visual.group.position.set(this.pos.x, groundY, this.pos.z);
@@ -2689,7 +2610,7 @@ export class GameEngine {
         startZ: this.pos.z,
         patrolAxis: 'x',
         patrolRange: 3,
-        speed: 3,
+        speed: kind === 'spiky_crawler' ? 2.4 : 3,
       },
       visual,
       x: this.pos.x,
@@ -2780,7 +2701,6 @@ export class GameEngine {
     return new THREE.Line(geo, new THREE.LineBasicMaterial({ color }));
   }
 
-  /** Rebuilds wireframe debug overlays for the current room. */
   private rebuildDebugVisuals(): void {
     for (const obj of [...this.debugColliderWires, ...this.debugSensorWires]) {
       obj.removeFromParent();
@@ -2799,7 +2719,6 @@ export class GameEngine {
     this.debugSensorWires = [];
     if (!this.roomGroup) return;
 
-    // ── Colliders: block volumes (parented to meshes so movers follow) + spike zones
     for (const b of this.runtimeBlocks) {
       const color = b.col.kind === 'secret_door' ? 0xff8c42 : 0xffd23f;
       const wire = this.makeBoxWire(b.col.w, b.col.h, b.col.d, color);
@@ -2815,7 +2734,6 @@ export class GameEngine {
       this.debugColliderWires.push(wire);
     }
 
-    // ── Sensors: triggers, interaction radii, enemy & spark hitboxes
     const sd = this.currentRoom.secretDoor;
     if (sd) {
       const t = sd.trigger;
@@ -2841,12 +2759,12 @@ export class GameEngine {
       this.debugSensorWires.push(ring);
     }
     for (const en of this.runtimeEnemies) {
-      const wire = this.makeBoxWire(2.7, 2.9, 2.7, 0xff5555);
+      const hitSize = en.def.kind === 'spiky_crawler' ? 3.1 : 2.7;
+      const wire = this.makeBoxWire(hitSize, 2.9, hitSize, 0xff5555);
       wire.visible = this.debugSensorsVisible;
       en.visual.group.add(wire);
       this.debugSensorWires.push(wire);
 
-      // Live aggro/detection radius (follows the enemy)
       const detectRing = this.makeRingWire(ENEMY_AI[en.def.kind].detect, 0xffa94d);
       detectRing.position.set(0, 0.1 - en.y, 0);
       detectRing.visible = this.debugSensorsVisible;
@@ -2907,6 +2825,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     this.debugColliderGroup.removeFromParent();
     this.debugSensorGroup.removeFromParent();
+    if (this.spikeEnvRT) this.spikeEnvRT.dispose();
     if (this.playerRig) this.playerRig.dispose();
     if (this.textures) this.textures.dispose();
     if (this.renderer) {
