@@ -44,9 +44,9 @@ function sampleWorldSurfaceHeight(
 }
 
 describe('Sistema 2 — P0: Laboratório de Conectores e Catálogo Inicial', () => {
-  it('regista todas as 28 peças iniciais e valida definição + conectores', () => {
+  it('regista todas as 32 peças iniciais e valida definição + conectores', () => {
     const registry = createStarterTileRegistry();
-    expect(registry.size).toBe(28);
+    expect(registry.size).toBe(32);
 
     for (const tile of STARTER_TILES) {
       const errors = validateTileDefinition(tile);
@@ -174,7 +174,7 @@ describe('Sistema 2 — P0: Laboratório de Conectores e Catálogo Inicial', () 
 });
 
 describe('Sistema 2 — P1: Laboratório de Transições, Malhas Contínuas e Fonte Única de Verdade', () => {
-  it('constrói geometria íntegra (posição finita, normais unitárias, UVs) para todas as 28 peças', () => {
+  it('constrói geometria íntegra (posição finita, normais unitárias, UVs) para todas as 32 peças', () => {
     for (const tile of STARTER_TILES) {
       const built = buildTileGeometryFromDefinition(tile);
       const report = inspectGeometryIntegrity(built.geometry);

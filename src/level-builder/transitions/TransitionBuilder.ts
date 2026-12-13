@@ -17,6 +17,9 @@ export type TerrainPatchPreset =
   | 'grass_slope_full'
   | 'dirt_flat'
   | 'dirt_path'
+  | 'dirt_path_curve'
+  | 'dirt_path_t'
+  | 'dirt_path_cross'
   | 'dirt_slope_half'
   | 'rock_flat'
   | 'rock_ledge'
@@ -63,6 +66,34 @@ function smooth01(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
+function segDist2D(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/**
+ * Máscara do traçado do caminho em uv (0 = erva, 1 = terra do caminho).
+ * Curva/T/cruzamento desenham o traçado certo em qualquer rotação.
+ */
+function pathMaskFor(preset: string, u: number, v: number): number {
+  const half = 0.17;
+  const soft = 0.12;
+  const band = (d: number) => smooth01((half + soft - d) / soft);
+  let d = Number.POSITIVE_INFINITY;
+  if (preset === 'dirt_path_curve') {
+    d = Math.min(segDist2D(u, v, 0.5, 0, 0.5, 0.5), segDist2D(u, v, 0.5, 0.5, 1, 0.5));
+  } else if (preset === 'dirt_path_t') {
+    d = Math.min(segDist2D(u, v, 0.5, 0, 0.5, 1), segDist2D(u, v, 0.5, 0.5, 1, 0.5));
+  } else if (preset === 'dirt_path_cross') {
+    d = Math.min(segDist2D(u, v, 0.5, 0, 0.5, 1), segDist2D(u, v, 0, 0.5, 1, 0.5));
+  }
+  return band(d);
+}
+
 /**
  * Garante ruído orgânico estritamente zero nas fronteiras (u=0,1; v=0,1),
  * eliminando qualquer fenda entre peças vizinhas.
@@ -104,6 +135,12 @@ export function evaluatePresetHeight(
 
     case 'dirt_flat':
       return 0.5 + interiorWave(cu, cv, 0.035, 1.3);
+
+    case 'dirt_path_curve':
+    case 'dirt_path_t':
+    case 'dirt_path_cross': {
+      return 0.5 - pathMaskFor(preset, cu, cv) * 0.07;
+    }
 
     case 'dirt_path': {
       // Trilho rebaixado subtilmente ao centro (ao longo de Z)
@@ -232,6 +269,12 @@ function getBiomeVertexColor(
     case 'dirt_flat':
     case 'dirt_slope_half':
       return out.copy(COLOR_DIRT);
+
+    case 'dirt_path_curve':
+    case 'dirt_path_t':
+    case 'dirt_path_cross': {
+      return out.copy(COLOR_GRASS).lerp(COLOR_DIRT, pathMaskFor(preset, u, v));
+    }
 
     case 'dirt_path': {
       const centerDist = Math.abs(u - 0.5) * 2;

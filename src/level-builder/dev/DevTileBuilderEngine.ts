@@ -54,6 +54,7 @@ import {
   validateTilePlacementInWorld,
 } from './DemoShowcaseBuilder';
 import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
+import { planRoadAdaptation, isRoadManaged, type RoadKind } from '../roads/RoadGraph';
 
 export type BuilderTool = 'place' | 'erase';
 export type BuilderMode = 'build' | 'play';
@@ -74,6 +75,7 @@ export interface DevBuilderSnapshot {
   activeLayerY: number;
   strictConnectors: boolean;
   autoRotate: boolean;
+  orientationMode: 'auto' | 'manual';
   decorEnabled: boolean;
   decorDensity: number;
   decorSeed: number;
@@ -174,6 +176,11 @@ export class DevTileBuilderEngine {
   private activeLayerY = 0;
   private strictConnectors = true;
   private autoRotate = true; // MISSION 01: auto-snap de rotação quando a peça não encaixa
+  // MISSÃO ESTRADAS — modo de orientação e indicadores do Lab topológico.
+  private orientationMode: 'auto' | 'manual' = 'auto';
+  private roadOriginId: string | null = null;
+  private roadIndicatorGroup: THREE.Group | null = null;
+  private roadLabelSprites: THREE.Sprite[] = [];
   private decorEnabled = true;
   private decorDensity = 0.7;
   private decorSeed = 2026;
@@ -596,6 +603,145 @@ export class DevTileBuilderEngine {
     this.emitSnapshot(true);
   }
 
+  //── MISSÃO ESTRADAS — modo de orientação + adaptação topológica da rede ──
+
+  public setOrientationMode(mode: 'auto' | 'manual'): void {
+    if (this.orientationMode === mode) return;
+    this.orientationMode = mode;
+    this.autoRotate = mode === 'auto';
+    if (mode === 'auto') {
+      const updated = this.adaptRoadNetwork();
+      if (updated > 0) {
+        saveDevLevelToLocalStorage(this.asset);
+        this.syncPhysicsWorldFromAsset();
+        this.rebuildDecorations();
+        this.lastMessage = `Orientação Automática · ${updated} peça(s) adaptada(s)`;
+      } else {
+        this.lastMessage = 'Orientação Automática — a adaptação topológica está ativa';
+      }
+    } else {
+      this.lastMessage = 'Orientação Manual — tu controlas o tipo e a rotação';
+    }
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
+  /** Laboratório de estradas: rede limpa, modo Automático, caminho selecionado. */
+  public setupRoadLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('dirt_path_1x1');
+    this.lastMessage =
+      '🧪 Lab Estradas · Orientação Automática — desenha com "Caminho de Terra" ou Estradas: linhas, L, U, T e cruz resolvem sozinhas';
+    this.emitSnapshot(true);
+  }
+
+  private isAutoAdapt(): boolean {
+    return this.orientationMode === 'auto';
+  }
+
+  /**
+   * Recalcula TODA a rede gerida (colocação/remoção/movimento) e aplica apenas
+   * as peças cujo tipo ou rotação mudou. Determinístico e idempotente.
+   * Retorna quantas peças foram atualizadas.
+   */
+  private adaptRoadNetwork(): number {
+    if (this.orientationMode !== 'auto') return 0;
+    const plan = planRoadAdaptation(this.asset.instances, this.registry);
+    let updated = 0;
+    for (const ch of plan.changes) {
+      const entry = this.tileEntries.get(ch.instanceId);
+      const inst = entry?.instance;
+      if (!entry || !inst) continue;
+      const newDef = this.registry.get(ch.tileId);
+      if (!newDef) continue;
+      // Swap de ocupação com rollback local se a nova rotação não couber.
+      this.occupancy.release(inst.instanceId);
+      const ok = this.occupancy.reserve(inst.instanceId, inst.anchorCell, newDef.footprint, ch.rotation);
+      if (!ok) {
+        this.occupancy.reserve(inst.instanceId, inst.anchorCell, entry.def.footprint, inst.rotation);
+        continue;
+      }
+      const oldMesh = entry.mesh;
+      const meshPos = oldMesh.position.clone();
+      inst.tileId = ch.tileId;
+      inst.rotation = ch.rotation;
+      const built = this.getOrBuildTileGeometry(newDef);
+      const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+      const mesh = new THREE.Mesh(built.geometry, mats);
+      mesh.position.copy(meshPos);
+      mesh.rotation.y = quarterTurnToRadians(ch.rotation);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.tilesGroup.remove(oldMesh);
+      this.tilesGroup.add(mesh);
+      this.tileEntries.set(ch.instanceId, { instance: inst, def: newDef, built, mesh });
+      updated++;
+    }
+    this.updateRoadIndicators(plan.nodes);
+    if (updated > 0) {
+      saveDevLevelToLocalStorage(this.asset);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+    }
+    return updated;
+  }
+
+  private clearRoadIndicators(): void {
+    for (const sprite of this.roadLabelSprites) {
+      sprite.parent?.remove(sprite);
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.roadLabelSprites = [];
+  }
+
+  /** Indicadores do Lab: etiqueta topológica (I/F/R/C/T/X) + bandeira de origem. */
+  private updateRoadIndicators(
+    nodes: { instanceId: string; kind: RoadKind; anchor: { x: number; y: number; z: number } }[],
+  ): void {
+    if (!this.roadIndicatorGroup) {
+      this.roadIndicatorGroup = new THREE.Group();
+      this.roadIndicatorGroup.name = 'road_indicators';
+      this.scene.add(this.roadIndicatorGroup);
+    }
+    this.clearRoadIndicators();
+    const LABEL: Record<RoadKind, { text: string; color: string }> = {
+      isolated: { text: 'I', color: '#94a3b8' },
+      end: { text: 'F', color: '#fbbf24' },
+      straight: { text: 'R', color: '#34d399' },
+      curve: { text: 'C', color: '#60a5fa' },
+      t: { text: 'T', color: '#c084fc' },
+      cross: { text: 'X', color: '#f87171' },
+    };
+    for (const node of nodes) {
+      const meta = LABEL[node.kind];
+      const sprite = makeLabelSprite(meta.text, meta.color);
+      const world = gridToWorldAnchor(node.anchor, this.asset.gridSettings);
+      sprite.position.set(world.x, world.y + 1.8, world.z);
+      sprite.scale.set(0.9, 0.9, 1);
+      this.roadIndicatorGroup.add(sprite);
+      this.roadLabelSprites.push(sprite);
+    }
+    let origin =
+      (this.roadOriginId ? nodes.find((n) => n.instanceId === this.roadOriginId) : undefined) ??
+      nodes[0];
+    if (origin) {
+      this.roadOriginId = origin.instanceId;
+      const world = gridToWorldAnchor(origin.anchor, this.asset.gridSettings);
+      const flag = makeLabelSprite('★', '#f6c453');
+      flag.position.set(world.x, world.y + 2.7, world.z);
+      flag.scale.set(1.1, 1.1, 1);
+      this.roadIndicatorGroup.add(flag);
+      this.roadLabelSprites.push(flag);
+    } else {
+      this.roadOriginId = null;
+    }
+  }
+
   public setAutoRotate(enabled: boolean): void {
     this.autoRotate = enabled;
     if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
@@ -622,6 +768,8 @@ export class DevTileBuilderEngine {
   public clearAllTiles(): void {
     this.asset = createEmptyLevelAsset(`dev_${Date.now()}`, 'Fase Dev Limpa');
     this.rebuildWorldFromAsset();
+    this.roadOriginId = null;
+    this.clearRoadIndicators();
     saveDevLevelToLocalStorage(this.asset);
     this.lastMessage = 'Grelha limpa. Escolhe uma peça e clica para construir!';
     this.emitSnapshot(true);
@@ -824,7 +972,7 @@ export class DevTileBuilderEngine {
     // (sem alterar o estado do utilizador; só a colocação confirma).
     let previewRotation = this.rotation;
     const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
-    if (!currentOk && this.autoRotate) {
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && isRoadManaged(this.selectedTileId))) {
       const solved = solveAutoRotation({
         tileId: this.selectedTileId,
         anchor: cell,
@@ -841,7 +989,14 @@ export class DevTileBuilderEngine {
       }
     }
 
-    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    // Modo Automático + peça de rede: tipo/rotação são decisão da adaptação
+    // topológica (adaptRoadNetwork) — aqui só pesa a ocupação.
+    const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const allowed = managedAuto
+      ? check.occupancyOk
+      : this.strictConnectors
+        ? check.canPlace
+        : check.occupancyOk;
     const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
     this.ghostGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
     this.ghostGroup.visible = true;
@@ -889,6 +1044,8 @@ export class DevTileBuilderEngine {
       if (entry) {
         this.tilesGroup.remove(entry.mesh);
         this.tileEntries.delete(occId);
+        // MISSÃO ESTRADAS — remover também recalcula a rede toda.
+        if (this.isAutoAdapt()) this.adaptRoadNetwork();
       }
       this.occupancy.release(occId);
       this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== occId);
@@ -912,7 +1069,7 @@ export class DevTileBuilderEngine {
     // MISSION 01 — se a rotação atual bloqueia, procura automaticamente a que encaixa.
     let autoApplied = false;
     const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
-    if (!currentOk && this.autoRotate) {
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && isRoadManaged(this.selectedTileId))) {
       const solved = solveAutoRotation({
         tileId: def.id,
         anchor: cell,
@@ -931,7 +1088,14 @@ export class DevTileBuilderEngine {
       }
     }
 
-    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    // Modo Automático + peça de rede: tipo/rotação são decisão da adaptação
+    // topológica (adaptRoadNetwork) — aqui só pesa a ocupação.
+    const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const allowed = managedAuto
+      ? check.occupancyOk
+      : this.strictConnectors
+        ? check.canPlace
+        : check.occupancyOk;
     if (!allowed) {
       this.lastMessage = `Bloqueado: ${check.reasons[0] ?? 'Incompatível'}`;
       this.emitSnapshot(true);
@@ -962,10 +1126,13 @@ export class DevTileBuilderEngine {
     this.tilesGroup.add(mesh);
     this.tileEntries.set(instanceId, { instance: inst, def, built, mesh });
 
+    // MISSÃO ESTRADAS — em modo Automático, a colocação dispara a adaptação da rede.
+    const roadUpdated = this.isAutoAdapt() && isRoadManaged(def.id) ? this.adaptRoadNetwork() : 0;
+
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}`;
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadUpdated > 0 ? ` · rede: ${roadUpdated} peça(s)` : ''}`;
     this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
@@ -1136,6 +1303,7 @@ export class DevTileBuilderEngine {
       activeLayerY: this.activeLayerY,
       strictConnectors: this.strictConnectors,
       autoRotate: this.autoRotate,
+      orientationMode: this.orientationMode,
       decorEnabled: this.decorEnabled,
       decorDensity: this.decorDensity,
       decorSeed: this.decorSeed,
@@ -1200,4 +1368,27 @@ export class DevTileBuilderEngine {
       this.renderer.dispose();
     }
   }
+}
+
+
+/** Etiqueta de topo desenhada em canvas (indicadores do Lab de estradas). */
+function makeLabelSprite(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.font = 'bold 84px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(10, 10, 14, 0.85)';
+    ctx.lineWidth = 8;
+    ctx.strokeText(text, 64, 68);
+    ctx.fillText(text, 64, 68);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
+  return new THREE.Sprite(material);
 }

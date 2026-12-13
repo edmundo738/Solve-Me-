@@ -59,6 +59,7 @@ const INITIAL_SNAP: DevBuilderSnapshot = {
   activeLayerY: 0,
   strictConnectors: true,
   autoRotate: true,
+  orientationMode: 'auto',
   decorEnabled: true,
   decorDensity: 0.7,
   decorSeed: 2026,
@@ -360,6 +361,14 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
           </button>
           <button
             type="button"
+            onClick={() => engineRef.current?.setupRoadLab()}
+            className="rounded-xl border border-[#2A2018]/20 bg-[#22322f] px-2.5 py-1.5 text-xs font-bold text-[#7fd6c3] hover:opacity-90"
+            title="Laboratório de estradas: rede limpa, Orientação Automática, Caminho de Terra selecionado"
+          >
+            🧪 Lab Estradas
+          </button>
+          <button
+            type="button"
             onClick={() => engineRef.current?.clearAllTiles()}
             className="flex items-center gap-1 rounded-xl border border-[#2A2018]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#221A14] hover:bg-[#EFE2CE]"
             title="Limpar mapa"
@@ -467,18 +476,32 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
                 Validar Conectores (S1)
               </label>
 
-              <label
+              <div
                 className="flex cursor-pointer items-center gap-1.5"
-                title="Se a rotação atual não encaixa, o sistema procura automaticamente a que encaixa"
+                title="Automática: tipo e rotação adaptados pela topologia · Manual: tu escolhes"
               >
-                <input
-                  type="checkbox"
-                  checked={snap.autoRotate}
-                  onChange={(e) => engineRef.current?.setAutoRotate(e.target.checked)}
-                  className="accent-[#2F7A6D]"
-                />
-                Auto-Rotação
-              </label>
+                <span className="text-[#a3947c]">Orientação:</span>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="radio"
+                    name="orientacao"
+                    checked={snap.orientationMode === 'auto'}
+                    onChange={() => engineRef.current?.setOrientationMode('auto')}
+                    className="accent-[#2F7A6D]"
+                  />
+                  Automática
+                </label>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="radio"
+                    name="orientacao"
+                    checked={snap.orientationMode === 'manual'}
+                    onChange={() => engineRef.current?.setOrientationMode('manual')}
+                    className="accent-[#E2B464]"
+                  />
+                  Manual
+                </label>
+              </div>
 
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
