@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Bug,
   Circle,
   Compass,
   Eye,
@@ -24,6 +25,8 @@ interface GameHudProps {
   onReset: () => void;
   onToggleGuide: () => void;
   onSwitchRoom: (room: RoomId) => void;
+  devOpen: boolean;
+  onToggleDev: () => void;
 }
 
 const PERSPECTIVE_LABELS: Record<CameraPerspective, string> = {
@@ -49,6 +52,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onReset,
   onToggleGuide,
   onSwitchRoom,
+  devOpen,
+  onToggleDev,
 }) => {
   const activeSpec = SHAPE_SPECS[hud.shape];
 
@@ -76,6 +81,18 @@ export const GameHud: React.FC<GameHudProps> = ({
           <span className="font-mono-tabular font-semibold text-[#C84B31] whitespace-nowrap">
             Vidas {hud.hearts}/{hud.maxHearts}
           </span>
+          {hud.roomId === 'room3_secret' && (
+            <>
+              <span className="text-[#8B7765]" aria-hidden="true">·</span>
+              <span
+                className={`font-semibold whitespace-nowrap ${
+                  hud.secretDoorOpen ? 'text-[#2F7A6D]' : 'text-[#8B4A2E]'
+                }`}
+              >
+                Porta {hud.secretDoorOpen ? 'Aberta' : 'Selada'}
+              </span>
+            </>
+          )}
           <span className="text-[#8B7765]" aria-hidden="true">·</span>
           <span className="font-semibold text-[#3B2F26] whitespace-nowrap">
             {MOOD_LABELS[hud.mood]}
@@ -120,6 +137,20 @@ export const GameHud: React.FC<GameHudProps> = ({
             className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[#2A2018]/20 bg-[#F7EFE2]/92 text-[#221A14] shadow-sm transition-colors hover:bg-[#EFE2CE]"
           >
             <HelpCircle className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDev}
+            aria-label={devOpen ? 'Fechar menu de desenvolvedor' : 'Menu de desenvolvedor'}
+            title="Menu de desenvolvedor (tecla `)"
+            className={`flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border shadow-sm transition-colors ${
+              devOpen
+                ? 'border-[#1E1610] bg-[#C84B31] text-white'
+                : 'border-[#2A2018]/20 bg-[#F7EFE2]/92 text-[#221A14] hover:bg-[#EFE2CE]'
+            }`}
+          >
+            <Bug className="h-4 w-4" />
           </button>
         </div>
       </header>
@@ -258,7 +289,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="rounded-xl border border-[#2A2018]/12 bg-[#EFE4D2] p-3">
                 <p className="font-bold text-[#B84A2E]">PC / Teclado</p>
                 <p className="mt-1.5 leading-relaxed">
-                  WASD ou Setas: Mover · Espaço: Pular / Planar · Shift ou F: Ação da Forma · E: Copiar Molde próximo · V: Trocar Perspectiva · Q/Z ou arrastar tela: Girar câmera · 1-4: Trocar forma
+                  WASD ou Setas: Mover · Espaço: Pular / Planar · Shift ou F: Ação da Forma · E: Copiar Molde próximo · V: Trocar Perspectiva · Q/Z ou arrastar (horizontal e vertical): Órbita da câmera · 1-4: Trocar forma
                 </p>
               </div>
               <div className="rounded-xl border border-[#2A2018]/12 bg-[#EFE4D2] p-3">
@@ -270,7 +301,21 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#2A2018]/12 pt-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSwitchRoom('room0_vazio');
+                    onToggleGuide();
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                    hud.roomId === 'room0_vazio'
+                      ? 'bg-[#C84B31] text-white'
+                      : 'border border-[#2A2018]/20 bg-white text-[#221A14]'
+                  }`}
+                >
+                  Sala 00 · Vazia
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -298,6 +343,20 @@ export const GameHud: React.FC<GameHudProps> = ({
                   }`}
                 >
                   Sala 02 · Torre
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSwitchRoom('room3_secret');
+                    onToggleGuide();
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                    hud.roomId === 'room3_secret'
+                      ? 'bg-[#C84B31] text-white'
+                      : 'border border-[#2A2018]/20 bg-white text-[#221A14]'
+                  }`}
+                >
+                  Sala 03 · Secreta
                 </button>
               </div>
               <span className="text-[11px] text-[#6B5A4B]">

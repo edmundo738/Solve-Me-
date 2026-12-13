@@ -35,7 +35,7 @@ export const MOOD_LABELS: Record<FacialMood, string> = {
 
 export type CameraPerspective = 'adventure3d' | 'side25d' | 'isometric';
 
-export type RoomId = 'room1_1km2' | 'room2_ascent';
+export type RoomId = 'room0_vazio' | 'room1_1km2' | 'room2_ascent' | 'room3_secret';
 
 export interface ShapeSpec {
   id: ShapeForm;
@@ -127,6 +127,7 @@ export interface BoxCollider {
     | 'bridge_hidden'
     | 'bridge_lift'
     | 'monolith'
+    | 'secret_door'
     | 'arch_top';
   color?: number;
   puzzleId?: string;
@@ -136,15 +137,18 @@ export interface BoxCollider {
 export interface SpikeHazard {
   id: string;
   x: number;
+  /** Height of the spike base level (platform top / floor plate). */
   y: number;
   z: number;
   w: number;
   d: number;
   countX: number;
   countZ: number;
+  /** Stone body height below `y`. <0.5 = floor plate; >=0.5 = full column from the ground. */
+  platH?: number;
 }
 
-export type EnemyKind = 'cube_sentinel' | 'pyramid_hopper' | 'rolling_orb';
+export type EnemyKind = 'cube_sentinel' | 'pyramid_hopper' | 'rolling_orb' | 'spiky_crawler';
 
 export interface EnemyDef {
   id: string;
@@ -169,11 +173,13 @@ export interface MorphTotemDef {
 
 export interface PuzzleElementDef {
   id: string;
-  kind: 'pressure_plate' | 'resonance_crystal';
+  kind: 'pressure_plate' | 'resonance_crystal' | 'shape_socket';
   x: number;
   y: number;
   z: number;
   requiredShape: ShapeForm;
+  /** Facing of the wall hole in radians (0 = faces +z, π = faces −z). */
+  ry?: number;
   targetBridgeId: string;
   label: string;
 }
@@ -185,18 +191,31 @@ export interface CollectibleSparkDef {
   z: number;
 }
 
+/**
+ * Secret sliding stone door opened by walking into a square hole in a wall.
+ * The trigger box sits inside the hole; doorBlockId references a block of
+ * kind 'secret_door' that grinds slowly upward when the trigger is entered.
+ */
+export interface SecretDoorDef {
+  trigger: { x: number; y: number; z: number; w: number; h: number; d: number };
+  doorBlockId: string;
+  label: string;
+}
+
 export interface RoomDefinition {
   id: RoomId;
   title: string;
   subtitle: string;
   worldHalfExtent: number; // 500 => 1000m x 1000m (1 km²)
   spawn: { x: number; y: number; z: number };
-  portal: { x: number; y: number; z: number; nextRoom: RoomId };
+  /** Optional: empty test rooms have no portal. */
+  portal?: { x: number; y: number; z: number; nextRoom: RoomId };
   blocks: BoxCollider[];
   spikes: SpikeHazard[];
   enemies: EnemyDef[];
   totems: MorphTotemDef[];
   puzzles: PuzzleElementDef[];
+  secretDoor?: SecretDoorDef;
   sparks: CollectibleSparkDef[];
 }
 
@@ -220,6 +239,7 @@ export interface GameHudState {
   contextPrompt: string | null;
   nearbyCopyTarget: { shape: ShapeForm; label: string } | null;
   portalUnlocked: boolean;
+  secretDoorOpen: boolean;
   roomCompletedBanner: boolean;
 }
 
@@ -230,5 +250,7 @@ export interface InputState {
   jumpHeld: boolean;
   actionPressed: boolean;
   copyPressed: boolean;
+  crouchHeld: boolean;
   cameraYawDelta: number;
+  cameraPitchDelta: number;
 }

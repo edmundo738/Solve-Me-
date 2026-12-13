@@ -176,6 +176,95 @@ class SoundEngine {
     }
   }
 
+  /** Bright insertion click for a perfect shape fit (encaixe perfeito). */
+  public playSnap(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1450, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.055);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  /** Dull two-blip buzz when the wrong shape tries to fit. */
+  public playReject(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [220, 165].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+      gain.gain.setValueAtTime(0.08, now + idx * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.09);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + idx * 0.09);
+      osc.stop(now + idx * 0.09 + 0.1);
+    });
+  }
+
+  /** Quick two-tone blip when an enemy spots the player. */
+  public playAlert(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [880, 1174.66].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.075);
+      gain.gain.setValueAtTime(0.06, now + idx * 0.075);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.075 + 0.11);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + idx * 0.075);
+      osc.stop(now + idx * 0.075 + 0.12);
+    });
+  }
+
+  /** Deep grinding stone: sub-bass slide + lowpass rumble + opening thud. */
+  public playHeavyDoor(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Long stone grind (2s): sawtooth sliding down through a lowpass
+    const grind = ctx.createOscillator();
+    const grindGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + 1.8);
+    grind.type = 'sawtooth';
+    grind.frequency.setValueAtTime(118, now);
+    grind.frequency.exponentialRampToValueAtTime(37, now + 1.7);
+    grindGain.gain.setValueAtTime(0.0001, now);
+    grindGain.gain.exponentialRampToValueAtTime(0.14, now + 0.14);
+    grindGain.gain.exponentialRampToValueAtTime(0.001, now + 1.95);
+    grind.connect(grindGain).connect(filter).connect(ctx.destination);
+    grind.start(now);
+    grind.stop(now + 2.0);
+
+    // Heavy impact thud as the slab breaks free
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(72, now);
+    thud.frequency.exponentialRampToValueAtTime(33, now + 0.38);
+    thudGain.gain.setValueAtTime(0.24, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.55);
+  }
+
   public playPortal(): void {
     const ctx = this.ensureCtx();
     if (!ctx) return;
@@ -190,6 +279,77 @@ class SoundEngine {
       osc.connect(gain).connect(ctx.destination);
       osc.start(now + idx * 0.06);
       osc.stop(now + idx * 0.06 + 0.48);
+    });
+  }
+
+  /** Slide: filtered noise sweep as the shape glides into the hole */
+  public playInsertSlide(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.32);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.4;
+    bp.frequency.setValueAtTime(460, now);
+    bp.frequency.exponentialRampToValueAtTime(2600, now + 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.2, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.34);
+  }
+
+  /** Metallic ting layered on top of the lock click */
+  public playLockTing(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [2600, 3920].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      const delay = i * 0.016;
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(i === 0 ? 0.16 : 0.09, t + delay + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.24);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + 0.26);
+    });
+  }
+
+  /** Soft recognition shimmer when the matching shape meets its socket */
+  public playDetectChime(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [1320, 1760, 2200].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      const delay = i * 0.05;
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(0.07, t + delay + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + 0.3);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + 0.32);
     });
   }
 }
