@@ -849,6 +849,20 @@ export class DevTileBuilderEngine {
       this.ghostMesh.material = allowed ? this.ghostValidMat : this.ghostInvalidMat;
       this.ghostMesh.rotation.y = quarterTurnToRadians(previewRotation);
     }
+    // A caixa da footprint é filho do ghostGroup com offset LOCAL centralizado
+    // para a rotação; se só rodarmos sem recalcular o offset (como no
+    // rebuildGhostGeometry), ela fica deslocada e parecer cortar o vizinho.
+    const selDef = this.registry.get(this.selectedTileId);
+    if (selDef) {
+      const fp = selDef.footprint;
+      const cs = this.asset.gridSettings.cellSize;
+      const centerLocal = rotateXZ(
+        (fp.x - 1) * cs.x * 0.5,
+        (fp.z - 1) * cs.z * 0.5,
+        previewRotation
+      );
+      this.ghostBox.position.set(centerLocal.x, fp.y * cs.y * 0.5, centerLocal.z);
+    }
     this.ghostBox.rotation.y = quarterTurnToRadians(previewRotation);
     (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(allowed ? 0x2ea06c : 0xd94436);
 
