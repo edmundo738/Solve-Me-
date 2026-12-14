@@ -11,6 +11,8 @@ export type RoadModulePreset =
   | 'road_jump_ramp'
   | 'road_t_junction'
   | 'road_cross'
+  | 'road_bridge'
+  | 'dirt_path_bridge'
   | 'bridge_suspended';
 
 export interface RoadRibbonSample {
@@ -549,6 +551,28 @@ export function buildRoadModuleGeometry(preset: RoadModulePreset): BuiltTileGeom
       ];
       break;
 
+    case 'road_bridge':
+      // MISSÃO PONTES — tabuleiro de estrada 2x1x1 (2m ao longo de Z, eixo em X=1)
+      // ao mesmo nível da estrada (0.25m), com guardas: encaixa sem degrau.
+      isBridge = true;
+      points = [
+        mkPt(1, 0.25, -1),
+        mkPt(1, 0.25, 0),
+        mkPt(1, 0.25, 1),
+      ];
+      break;
+
+    case 'dirt_path_bridge':
+      // MISSÃO PONTES — tábua de caminho 1x1 (2m ao longo de Z, eixo em X=0)
+      // ao nível do caminho (0.5m).
+      isBridge = true;
+      points = [
+        mkPt(0, 0.5, -1),
+        mkPt(0, 0.5, 0),
+        mkPt(0, 0.5, 1),
+      ];
+      break;
+
     case 'road_jump_ramp':
       // Rampa estilo Sonic/Bounce: embalo plano em -Z e lançamento inclinado em +Z (altura 1.15m)
       points = [
@@ -578,9 +602,14 @@ export function buildRoadModuleGeometry(preset: RoadModulePreset): BuiltTileGeom
     curbHeight: isBridge ? 0.12 : 0.14,
   });
 
+  // A ponte de ESTRADA mantém o tabuleiro asfáltico (só as guardas/apoios
+  // são de madeira); a ponte de caminho fica toda em madeira.
+  const materialSlots =
+    preset === 'road_bridge' ? (['road', built.materialSlots[1], built.materialSlots[2]] as typeof built.materialSlots) : built.materialSlots;
+
   return {
     geometry: built.geometry,
-    materialSlots: built.materialSlots,
+    materialSlots,
     evaluateSurface: (lx, lz) => evaluateRoadSamplesAt(built.samples, lx, lz),
   };
 }

@@ -31,6 +31,8 @@ export interface RoadFamily {
   tileIds: string[];
   /** Peça-alvo por classificação (isolated = ausente → preserva a peça atual). */
   kindTile: Partial<Record<RoadKind, string>>;
+  /** Peças-ponte: preservadas pela adaptação (só rotação corrigida, nunca trocadas). */
+  bridgeTiles: string[];
   /** Direções canónicas da peça ao rotação 0 (comparação por conjunto). */
   canonical: Partial<Record<Exclude<RoadKind, 'isolated'>, Direction6[]>>;
 }
@@ -44,6 +46,7 @@ export const ROAD_FAMILIES: RoadFamily[] = [
       'road_curve_90_2x1x2',
       'road_t_junction_2x1x2',
       'road_cross_2x1x2',
+      'road_bridge_2x1x1',
     ],
     kindTile: {
       end: 'road_straight_2x1x2',
@@ -52,6 +55,7 @@ export const ROAD_FAMILIES: RoadFamily[] = [
       t: 'road_t_junction_2x1x2',
       cross: 'road_cross_2x1x2',
     },
+    bridgeTiles: ['road_bridge_2x1x1'],
     canonical: {
       straight: ['+z', '-z'],
       curve: ['-z', '+x'],
@@ -67,6 +71,7 @@ export const ROAD_FAMILIES: RoadFamily[] = [
       'dirt_path_curve_1x1',
       'dirt_path_t_1x1',
       'dirt_path_cross_1x1',
+      'dirt_path_bridge_1x1',
     ],
     kindTile: {
       end: 'dirt_path_1x1',
@@ -75,6 +80,7 @@ export const ROAD_FAMILIES: RoadFamily[] = [
       t: 'dirt_path_t_1x1',
       cross: 'dirt_path_cross_1x1',
     },
+    bridgeTiles: ['dirt_path_bridge_1x1'],
     canonical: {
       straight: ['+z', '-z'],
       curve: ['-z', '+x'],
@@ -90,6 +96,11 @@ for (const fam of ROAD_FAMILIES) for (const id of fam.tileIds) FAMILY_BY_TILE.se
 /** A peça pertence a uma rede gerida (estrada ou caminho)? */
 export function isRoadManaged(tileId: string): boolean {
   return FAMILY_BY_TILE.has(tileId);
+}
+
+/** Peça-ponte (tabuleiro sobre o vazio) — preservada pela adaptação. */
+export function isBridgeTile(tileId: string): boolean {
+  return FAMILY_BY_TILE.get(tileId)?.bridgeTiles.includes(tileId) ?? false;
 }
 
 export function getRoadFamily(tileId: string): RoadFamily | null {
@@ -181,10 +192,10 @@ function faceCells(cells: Set<string>, vec: GridOffset): string[] {
  * quando as duas peças partilham uma FACE COMPLETA na mesma camada, ambas com
  * conector da família nessa face. Puro: não muta `instances`.
  */
-export function buildRoadGraph(
+function buildRoadGraphInternal(
   instances: readonly RoadInstanceLike[],
   registry: TileRegistry,
-): RoadNode[] {
+): { nodes: RoadNode[]; edges: Array<[string, string]> } {
   const managed = instances.filter((i) => FAMILY_BY_TILE.has(i.tileId));
   const cellsOf = new Map<string, Set<string>>();
   const connsOf = new Map<string, { direction: Direction6; connector: import('../schema/TileConnector').TileConnector }[]>();
@@ -197,6 +208,7 @@ export function buildRoadGraph(
 
   const links = new Map<string, Set<Direction6>>();
   for (const inst of managed) links.set(inst.instanceId, new Set());
+  const edges: Array<[string, string]> = [];
 
   for (let i = 0; i < managed.length; i++) {
     for (let j = i + 1; j < managed.length; j++) {
@@ -244,11 +256,12 @@ export function buildRoadGraph(
 
         links.get(a.instanceId)!.add(d);
         links.get(b.instanceId)!.add(opp);
+        edges.push([a.instanceId, b.instanceId]);
       }
     }
   }
 
-  return managed.map((inst) => {
+  const nodes = managed.map((inst) => {
     const dirs = links.get(inst.instanceId)!;
     return {
       instanceId: inst.instanceId,
@@ -260,6 +273,15 @@ export function buildRoadGraph(
       kind: classifyRoadConnections(dirs),
     };
   });
+  return { nodes, edges };
+}
+
+/** Constrói o grafo da rede (API pública — ver doc de buildRoadGraphInternal). */
+export function buildRoadGraph(
+  instances: readonly RoadInstanceLike[],
+  registry: TileRegistry,
+): RoadNode[] {
+  return buildRoadGraphInternal(instances, registry).nodes;
 }
 
 // ---------------------------------------------------------------------------
@@ -284,11 +306,15 @@ function sameSet(a: ReadonlySet<Direction6>, b: ReadonlySet<Direction6>): boolea
  * Devolve null para 'isolated' (peça preservada) ou combinação não suportada.
  */
 export function resolveRoadConfig(
-  node: Pick<RoadNode, 'kind' | 'dirs' | 'family'>,
+  node: Pick<RoadNode, 'kind' | 'dirs' | 'family' | 'tileId'>,
   registry: TileRegistry,
 ): RoadConfig | null {
   if (node.kind === 'isolated') return null;
-  const targetTile = node.family.kindTile[node.kind];
+  // MISSÃO PONTES: a ponte mantém a sua identidade — corrige-se só a rotação
+  // (nunca é rebaixada para reta/curva). Ponte não tem curva/T/X.
+  const isBridge = node.family.bridgeTiles.includes(node.tileId);
+  if (isBridge && node.kind !== 'straight' && node.kind !== 'end') return null;
+  const targetTile = isBridge ? node.tileId : node.family.kindTile[node.kind];
   if (!targetTile) return null;
   const def = registry.get(targetTile);
   if (!def) return null;
@@ -333,23 +359,259 @@ export interface RoadNodeSummary {
   desired: RoadConfig | null;
 }
 
+export interface RoadAddition {
+  instanceId: string;
+  tileId: string;
+  anchor: GridOffset;
+  rotation: QuarterTurn;
+}
+
 export interface RoadAdaptationPlan {
   changes: RoadChange[];
   nodes: RoadNodeSummary[];
+  /** MISSÃO PONTES — tabuleiros criados para tapar o vazio entre topos alinhados. */
+  additions: RoadAddition[];
+  /** MISSÃO PONTES — pontes que ficaram sem âncora (apagou-se a estrada que as sustentava). */
+  removals: string[];
+}
+
+/** Vão máximo (em células) que uma ponte atravessa sobre o vazio. */
+export const MAX_BRIDGE_SPAN_CELLS = 6;
+
+// ---------------------------------------------------------------------------
+// MISSÃO PONTES — preenchimento de vazio entre topos da mesma família
+// ---------------------------------------------------------------------------
+
+/**
+ * Ancoragem da ponte para cada célula do vão, por direção da face de origem.
+ * Footprint 2×1×1 rotacionado: rot0/180 ocupam {a, a+(±1,0)}; rot90/270
+ * ocupam {a, a+(0,∓1)} — o âncora escolhe-se para cobrir exatamente a linha.
+ */
+function bridgeAnchorFor(
+  dir: Direction6,
+  face: readonly GridOffset[],
+  step: number,
+): { anchor: GridOffset; rotation: QuarterTurn } {
+  const xs = face.map((c) => c.x);
+  const zs = face.map((c) => c.z);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const y = face[0].y;
+  switch (dir) {
+    case '+z':
+      return { anchor: { x: minX, y, z: maxZ + step }, rotation: 0 };
+    case '-z':
+      return { anchor: { x: maxX, y, z: minZ - step }, rotation: 180 };
+    case '+x':
+      return { anchor: { x: maxX + step, y, z: maxZ }, rotation: 90 };
+    case '-x':
+      return { anchor: { x: minX - step, y, z: minZ }, rotation: 270 };
+    default:
+      // faces verticais não ocorrem (só se chamam direções horizontais)
+      return { anchor: { x: minX, y, z: minZ }, rotation: 0 };
+  }
+}
+
+/**
+ * Percorre o vazio à frente de cada FACE de família sem vizinho até encontrar
+ * o topo oposto da MESMA família (alinhado e com conector a apontar de volta).
+ * Se found, devolve as pontes (uma por célula de vão). Puro e determinístico:
+ * caras pendentes ordenadas por instanceId; células reivindicadas pela primeira.
+ */
+function planBridgeFills(
+  instances: readonly RoadInstanceLike[],
+  registry: TileRegistry,
+): RoadAddition[] {
+  const occupied = new Map<string, RoadInstanceLike>();
+  for (const inst of instances) {
+    const def = registry.get(inst.tileId);
+    if (!def) continue;
+    for (const c of getOccupiedWorldCells(inst.anchorCell, def.footprint, inst.rotation)) {
+      occupied.set(`${c.x},${c.y},${c.z}`, inst);
+    }
+  }
+  const claimed = new Set<string>();
+
+  interface DanglingFace {
+    inst: RoadInstanceLike;
+    family: RoadFamily;
+    dir: Direction6;
+    face: GridOffset[];
+  }
+  const faces: DanglingFace[] = [];
+  for (const inst of instances) {
+    const family = FAMILY_BY_TILE.get(inst.tileId);
+    if (!family) continue;
+    const view = registry.getRotatedView(inst.tileId, inst.rotation);
+    if (!view) continue;
+    const familyDirs = new Set(
+      view.connectors.filter((c) => c.profile === family.profile).map((c) => c.direction),
+    );
+    if (familyDirs.size === 0) continue;
+    const def = registry.get(inst.tileId)!;
+    const cells = getOccupiedWorldCells(inst.anchorCell, def.footprint, inst.rotation);
+    const cellSet = new Set(cells.map(CELL_KEY));
+    for (const dir of ALL4) {
+      if (!familyDirs.has(dir)) continue;
+      const vec = DIR_VEC[dir];
+      const face = cells.filter(
+        (c) => !cellSet.has(`${c.x + vec.x},${c.y},${c.z + vec.z}`),
+      );
+      if (face.length > 0) faces.push({ inst, family, dir, face });
+    }
+  }
+  faces.sort(
+    (a, b) =>
+      a.inst.instanceId.localeCompare(b.inst.instanceId) ||
+      ALL4.indexOf(a.dir) - ALL4.indexOf(b.dir),
+  );
+
+  const additions: RoadAddition[] = [];
+  for (const f of faces) {
+    const vec = DIR_VEC[f.dir];
+    const opp = OPPOSITE[f.dir];
+    const oppVec = DIR_VEC[opp];
+    const filled: GridOffset[][] = []; // uma linha (== um tabuleiro) por entrada
+    let target: RoadInstanceLike | null = null;
+
+    // +1: o alvo pode estar exatamente no passo MAX+1 (vão de MAX células).
+    for (let step = 1; step <= MAX_BRIDGE_SPAN_CELLS + 1; step++) {
+      const row = f.face.map((c) => ({
+        x: c.x + vec.x * step,
+        y: c.y,
+        z: c.z + vec.z * step,
+      }));
+      const rowKeys = row.map(CELL_KEY);
+      const hits = rowKeys.map((k) => (claimed.has(k) ? '__claimed__' : occupied.get(k)));
+      const allEmpty = hits.every((h) => h === undefined);
+      if (allEmpty) {
+        if (step > MAX_BRIDGE_SPAN_CELLS) break; // vão demasiado longo
+        filled.push(row);
+        continue;
+      }
+      // Linha ocupada: só conta como alvo se for a MESMA peça de família,
+      // alinhada (face oposta == linha) e com conector da família a apontar de volta.
+      if (hits.some((h) => h === '__claimed__')) break;
+      const j = hits[0];
+      if (!j || typeof j === 'string') break;
+      if (!hits.every((h) => h === j)) break;
+      const jFamily = FAMILY_BY_TILE.get(j.tileId);
+      if (!jFamily || jFamily.id !== f.family.id || j.anchorCell.y !== f.inst.anchorCell.y) break;
+      const jDef = registry.get(j.tileId)!;
+      const jCells = getOccupiedWorldCells(j.anchorCell, jDef.footprint, j.rotation);
+      const jSet = new Set(jCells.map(CELL_KEY));
+      const jFace = jCells.filter(
+        (c) => !jSet.has(`${c.x + oppVec.x},${c.y},${c.z + oppVec.z}`),
+      );
+      const jFaceSet = new Set(jFace.map(CELL_KEY));
+      const aligned = jFace.length === row.length && rowKeys.every((k) => jFaceSet.has(k));
+      const jView = registry.getRotatedView(j.tileId, j.rotation);
+      const hasConn = !!jView?.connectors.some(
+        (c) => c.profile === jFamily.profile && c.direction === opp,
+      );
+      if (aligned && hasConn) target = j;
+      break;
+    }
+
+    if (!target || filled.length === 0) continue;
+    const bridgeTile = f.family.bridgeTiles[0];
+    if (!bridgeTile) continue;
+    for (let i = 0; i < filled.length; i++) {
+      const row = filled[i];
+      if (row.some((cell) => claimed.has(CELL_KEY(cell)) || occupied.has(CELL_KEY(cell)))) {
+        continue;
+      }
+      for (const cell of row) claimed.add(CELL_KEY(cell));
+      const { anchor, rotation } = bridgeAnchorFor(f.dir, f.face, i + 1);
+      additions.push({
+        instanceId: `br_${f.family.id}_${anchor.x}_${anchor.y}_${anchor.z}`,
+        tileId: bridgeTile,
+        anchor,
+        rotation,
+      });
+    }
+  }
+
+  additions.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
+  return additions;
+}
+
+/**
+ * Componentes só-de-pontes (sem nenhuma peça normal no meio) = sem âncora →
+ * removidos por inteio. Cadeias agarradas a qualquer estrada/caminho ficam.
+ */
+function planUnanchoredBridges(
+  nodes: readonly RoadNode[],
+  edges: ReadonlyArray<[string, string]>,
+): string[] {
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) adj.set(n.instanceId, []);
+  for (const [a, b] of edges) {
+    adj.get(a)?.push(b);
+    adj.get(b)?.push(a);
+  }
+  const tileOf = new Map(nodes.map((n) => [n.instanceId, n.tileId]));
+  const visited = new Set<string>();
+  const removals: string[] = [];
+  for (const node of nodes) {
+    if (visited.has(node.instanceId)) continue;
+    const members: string[] = [];
+    const queue = [node.instanceId];
+    visited.add(node.instanceId);
+    while (queue.length > 0) {
+      const id = queue.pop()!;
+      members.push(id);
+      for (const nb of adj.get(id) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+    const anchored = members.some((id) => !isBridgeTile(tileOf.get(id) ?? ''));
+    if (!anchored) removals.push(...members);
+  }
+  removals.sort((a, b) => a.localeCompare(b));
+  return removals;
 }
 
 /**
  * Plano completo da rede para as instâncias atuais. PURO (não muta `instances`),
  * determinístico e idempotente: aplicar o plano e planar de novo devolve [].
+ *
+ * MISSÃO PONTES: `additions` tapa o vazio entre topos alinhados da mesma
+ * família (máx. MAX_BRIDGE_SPAN_CELLS células, só sobre vazio verdadeiro);
+ * `removals` desfaz pontes sem âncora. `nodes`/`changes` são calculados sobre
+ * o estado VIRTUAL (− removidas + adicionadas) para o plano ser estável à
+ * primeira aplicação.
  */
 export function planRoadAdaptation(
   instances: readonly RoadInstanceLike[],
   registry: TileRegistry,
 ): RoadAdaptationPlan {
-  const nodes = buildRoadGraph(instances, registry);
+  // 1) pontes por preencher + pontes por remover (estado atual)
+  const additions = planBridgeFills(instances, registry);
+  const current = buildRoadGraphInternal(instances, registry);
+  const removalIds = new Set(planUnanchoredBridges(current.nodes, current.edges));
+  const removals = [...removalIds].sort((a, b) => a.localeCompare(b));
+
+  // 2) estado virtual: − removidas + novas pontes
+  const virtual: RoadInstanceLike[] = [
+    ...instances.filter((i) => !removalIds.has(i.instanceId)),
+    ...additions.map((a) => ({
+      instanceId: a.instanceId,
+      tileId: a.tileId,
+      anchorCell: a.anchor,
+      rotation: a.rotation,
+    })),
+  ];
+  const { nodes } = buildRoadGraphInternal(virtual, registry);
+
+  // 3) classificação → peça+rotação (inclui as pontes: preservadas, só rotação)
   const changes: RoadChange[] = [];
   const summaries: RoadNodeSummary[] = [];
-
   for (const node of nodes) {
     const desired = resolveRoadConfig(node, registry);
     summaries.push({
@@ -374,5 +636,5 @@ export function planRoadAdaptation(
   // Ordenação estável por instanceId → mesmo plano em qualquer ordem de entrada.
   changes.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
   summaries.sort((a, b) => a.instanceId.localeCompare(b.instanceId));
-  return { changes, nodes: summaries };
+  return { changes, nodes: summaries, additions, removals };
 }

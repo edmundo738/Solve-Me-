@@ -54,7 +54,7 @@ import {
   validateTilePlacementInWorld,
 } from './DemoShowcaseBuilder';
 import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
-import { planRoadAdaptation, isRoadManaged, type RoadKind } from '../roads/RoadGraph';
+import { planRoadAdaptation, isRoadManaged, isBridgeTile, type RoadKind } from '../roads/RoadGraph';
 import {
   isTerrainManaged,
   planTerrainAdaptation,
@@ -618,12 +618,13 @@ export class DevTileBuilderEngine {
     this.orientationMode = mode;
     this.autoRotate = mode === 'auto';
     if (mode === 'auto') {
-      const updated = this.adaptRoadNetwork();
-      if (updated > 0) {
+      const r = this.adaptRoadNetwork();
+      const touched = r.updated + r.added + r.removed;
+      if (touched > 0) {
         saveDevLevelToLocalStorage(this.asset);
         this.syncPhysicsWorldFromAsset();
         this.rebuildDecorations();
-        this.lastMessage = `Orientação Automática · ${updated} peça(s) adaptada(s)`;
+        this.lastMessage = `Orientação Automática · ${touched} peça(s) adaptada(s)${r.added > 0 ? ` · ${r.added} ponte(s)` : ''}`;
       } else {
         this.lastMessage = 'Orientação Automática — a adaptação topológica está ativa';
       }
@@ -646,6 +647,39 @@ export class DevTileBuilderEngine {
     this.emitSnapshot(true);
   }
 
+  /** MISSÃO PONTES — dois topos separados por vazio que se enchem sozinhos. */
+  public setupBridgeLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('road_straight_2x1x2');
+    const add = (x: number, z: number, tileId: string, rotation: QuarterTurn): void => {
+      this.asset.instances.push({
+        instanceId: `bp_${tileId}_${x}_${z}`,
+        tileId,
+        anchorCell: { x, y: 0, z },
+        rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      });
+    };
+    // Estrada E-W (rot90): topos em x=0..1 e x=4..5 → vão de 2 células (x=2,3).
+    add(0, 1, 'road_straight_2x1x2', 90);
+    add(4, 1, 'road_straight_2x1x2', 90);
+    // Caminho N-S: topos em z=5 e z=8 → vão de 2 células (z=6,7).
+    add(0, 5, 'dirt_path_1x1', 0);
+    add(0, 8, 'dirt_path_1x1', 0);
+    this.rebuildWorldFromAsset();
+    const res = this.adaptRoadNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🧪 Lab Pontes · ${res.added} tabuleiro(s) sobre o vazio — apaga um topo e as pontes sem âncora caem sozinhas`;
+    this.emitSnapshot(true);
+  }
+
   private isAutoAdapt(): boolean {
     return this.orientationMode === 'auto';
   }
@@ -655,17 +689,66 @@ export class DevTileBuilderEngine {
    * as peças cujo tipo ou rotação mudou. Determinístico e idempotente.
    * Retorna quantas peças foram atualizadas.
    */
-  private adaptRoadNetwork(): number {
-    if (this.orientationMode !== 'auto') return 0;
+  private adaptRoadNetwork(): { updated: number; added: number; removed: number } {
+    if (this.orientationMode !== 'auto') return { updated: 0, added: 0, removed: 0 };
     const plan = planRoadAdaptation(this.asset.instances, this.registry);
+    // MISSÃO PONTES — primeiro as remoções (pontes sem âncora), depois os
+    // tabuleiros novos sobre o vazio, por fim as trocas de peça/rotação.
+    let removed = 0;
+    for (const id of plan.removals) if (this.removeTileInstance(id)) removed++;
+    let added = 0;
+    for (const a of plan.additions) {
+      const inst: TileInstance = {
+        instanceId: a.instanceId,
+        tileId: a.tileId,
+        anchorCell: { ...a.anchor },
+        rotation: a.rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      };
+      if (this.instantiateTileInstance(inst)) added++;
+    }
     const updated = this.applyTileChanges(plan.changes);
     this.updateRoadIndicators(plan.nodes);
-    if (updated > 0) {
+    if (removed > 0 || added > 0 || updated > 0) {
       saveDevLevelToLocalStorage(this.asset);
       this.syncPhysicsWorldFromAsset();
       this.rebuildDecorations();
     }
-    return updated;
+    return { updated, added, removed };
+  }
+
+  /** Cria instância + malha + ocupação (caminho partilhado com a colocação). */
+  private instantiateTileInstance(inst: TileInstance): boolean {
+    const def = this.registry.get(inst.tileId);
+    if (!def) return false;
+    if (!this.occupancy.reserve(inst.instanceId, inst.anchorCell, def.footprint, inst.rotation)) {
+      return false;
+    }
+    this.asset.instances.push(inst);
+    const built = this.getOrBuildTileGeometry(def);
+    const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+    const mesh = new THREE.Mesh(built.geometry, mats);
+    const anchorPos = gridToWorldAnchor(inst.anchorCell, this.asset.gridSettings);
+    mesh.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    mesh.rotation.y = quarterTurnToRadians(inst.rotation);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.tilesGroup.add(mesh);
+    this.tileEntries.set(inst.instanceId, { instance: inst, def, built, mesh });
+    return true;
+  }
+
+  /** Remove instância + malha + ocupação (a geometria é partilhada — não se dispose). */
+  private removeTileInstance(instanceId: string): boolean {
+    const entry = this.tileEntries.get(instanceId);
+    if (!entry) return false;
+    this.tilesGroup.remove(entry.mesh);
+    this.tileEntries.delete(instanceId);
+    this.occupancy.release(instanceId);
+    this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== instanceId);
+    return true;
   }
 
   /** MISSÃO TERRA — recalcula faces incompatíveis do terreno e converte o que dá. */
@@ -734,7 +817,12 @@ export class DevTileBuilderEngine {
 
   /** Indicadores do Lab: etiqueta topológica (I/F/R/C/T/X) + bandeira de origem. */
   private updateRoadIndicators(
-    nodes: { instanceId: string; kind: RoadKind; anchor: { x: number; y: number; z: number } }[],
+    nodes: {
+      instanceId: string;
+      tileId?: string;
+      kind: RoadKind;
+      anchor: { x: number; y: number; z: number };
+    }[],
   ): void {
     if (!this.roadIndicatorGroup) {
       this.roadIndicatorGroup = new THREE.Group();
@@ -751,7 +839,10 @@ export class DevTileBuilderEngine {
       cross: { text: 'X', color: '#f87171' },
     };
     for (const node of nodes) {
-      const meta = LABEL[node.kind];
+      // MISSÃO PONTES — tabuleiros recebem a letra própria P (ciano).
+      const meta = node.tileId && isBridgeTile(node.tileId)
+        ? { text: 'P', color: '#22d3ee' }
+        : LABEL[node.kind];
       const sprite = makeLabelSprite(meta.text, meta.color);
       const world = gridToWorldAnchor(node.anchor, this.asset.gridSettings);
       sprite.position.set(world.x, world.y + 1.8, world.z);
@@ -1203,14 +1294,15 @@ export class DevTileBuilderEngine {
       if (entry) {
         this.tilesGroup.remove(entry.mesh);
         this.tileEntries.delete(occId);
-        // MISSÃO ESTRADAS — remover também recalcula a rede toda.
-        if (this.isAutoAdapt()) {
-          this.adaptRoadNetwork();
-          this.adaptTerrainNetwork();
-        }
       }
       this.occupancy.release(occId);
       this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== occId);
+      // MISSÃO ESTRADAS/PONTES — remover recalcula a rede DEPOIS de a peça
+      // sair da lista (pontes sem âncora caem; vazio entre topos refill).
+      if (this.isAutoAdapt()) {
+        this.adaptRoadNetwork();
+        this.adaptTerrainNetwork();
+      }
       this.syncPhysicsWorldFromAsset();
       this.rebuildDecorations();
       saveDevLevelToLocalStorage(this.asset);
@@ -1292,7 +1384,9 @@ export class DevTileBuilderEngine {
     this.tileEntries.set(instanceId, { instance: inst, def, built, mesh });
 
     // MISSÃO ESTRADAS/TERRA — a colocação dispara a adaptação da família certa.
-    const roadUpdated = this.isAutoAdapt() && isRoadManaged(def.id) ? this.adaptRoadNetwork() : 0;
+    const roadRes = this.isAutoAdapt() && isRoadManaged(def.id)
+      ? this.adaptRoadNetwork()
+      : { updated: 0, added: 0, removed: 0 };
     let terrainUpdated = 0;
     let terrainUnresolved = 0;
     if (this.isAutoAdapt() && !isRoadManaged(def.id) && isTerrainManaged(def.id, this.registry)) {
@@ -1304,7 +1398,7 @@ export class DevTileBuilderEngine {
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadUpdated > 0 ? ` · rede: ${roadUpdated} peça(s)` : ''}${terrainUpdated > 0 ? ` · terreno: ${terrainUpdated} célula(s)` : ''}${terrainUnresolved > 0 ? ` · ⚠ ${terrainUnresolved} conflito(s) sem peça` : ''}`;
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadRes.updated > 0 ? ` · rede: ${roadRes.updated} peça(s)` : ''}${roadRes.added > 0 ? ` · 🌉 ${roadRes.added} ponte(s)` : ''}${roadRes.removed > 0 ? ` · −${roadRes.removed} ponte(s)` : ''}${terrainUpdated > 0 ? ` · terreno: ${terrainUpdated} célula(s)` : ''}${terrainUnresolved > 0 ? ` · ⚠ ${terrainUnresolved} conflito(s) sem peça` : ''}`;
     this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }

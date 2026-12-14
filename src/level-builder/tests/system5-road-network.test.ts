@@ -57,10 +57,25 @@ function plan(instances: readonly RoadInstanceLike[]): RoadAdaptationPlan {
 /** Aplica o plano a um NOVO array (o original nunca é mutado). */
 function applyPlan(instances: TileInstance[], p: RoadAdaptationPlan): TileInstance[] {
   const byId = new Map(p.changes.map((ch) => [ch.instanceId, ch]));
-  return instances.map((inst) => {
-    const ch = byId.get(inst.instanceId);
-    return ch ? { ...inst, tileId: ch.tileId, rotation: ch.rotation } : { ...inst };
-  });
+  const out = instances
+    .filter((i) => !p.removals.includes(i.instanceId))
+    .map((inst) => {
+      const ch = byId.get(inst.instanceId);
+      return ch ? { ...inst, tileId: ch.tileId, rotation: ch.rotation } : { ...inst };
+    });
+  // MISSÃO PONTES — o plano também cria tabuleiros sobre o vazio.
+  for (const a of p.additions) {
+    out.push({
+      instanceId: a.instanceId,
+      tileId: a.tileId,
+      anchorCell: { ...a.anchor },
+      rotation: a.rotation,
+      variantId: 'base',
+      locked: false,
+      origin: 'manual',
+    });
+  }
+  return out;
 }
 
 /** Aplica e re-plana: o plano resultante TEM de ser vazio (idempotência). */
@@ -68,6 +83,8 @@ function applyStable(instances: TileInstance[]): TileInstance[] {
   const applied = applyPlan(instances, plan(instances));
   const again = plan(applied);
   expect(again.changes, 'idempotência: reaplicar o plano deve ser um no-op').toEqual([]);
+  expect(again.additions, 'idempotência: sem pontes novas').toEqual([]);
+  expect(again.removals, 'idempotência: sem remoções').toEqual([]);
   return applied;
 }
 
@@ -277,7 +294,7 @@ describe('T9 · remover ramal', () => {
 
 // ── 10. Remover peça central ───────────────────────────────────────────────
 describe('T10 · remover peça central', () => {
-  it('as pontas passam a isoladas e são preservadas (plano vazio)', () => {
+  it('MISSÃO PONTES: o vão entre topos ganha ponte; sem vão, isoladas preservam-se', () => {
     const base = applyStable(
       makeInstances([
         { x: 0, z: 0 },
@@ -287,10 +304,24 @@ describe('T10 · remover peça central', () => {
     );
     const removed = base.filter((n) => !(n.anchorCell.x === 1 && n.anchorCell.z === 0));
     const p = plan(removed);
-    expect(p.nodes).toHaveLength(2);
-    expect(p.nodes.every((n) => n.kind === 'isolated')).toBe(true);
-    expect(p.changes).toEqual([]); // isoladas são preservadas, não convertidas
-    expect(() => applyStable(removed)).not.toThrow();
+    // o vazio de1 célula entre topos alinhados da mesma família é tapado
+    expect(p.additions).toHaveLength(1);
+    expect(p.additions[0].tileId).toBe('dirt_path_bridge_1x1');
+    expect(p.changes).toEqual([]); // as pontas mantêm a orientação já resolvida
+    expect(p.removals).toEqual([]);
+    const applied = applyStable(removed);
+    expect(applied).toHaveLength(3); // 2 caminhos + 1 tábua
+
+    // preservação clássica: topos distantes demais para ponte → isolados e intactos
+    const far = makeInstances([
+      { x: 0, z: 0 },
+      { x: 9, z: 0 },
+    ]);
+    const pf = plan(far);
+    expect(pf.nodes).toHaveLength(2);
+    expect(pf.nodes.every((n) => n.kind === 'isolated')).toBe(true);
+    expect(pf.changes).toEqual([]);
+    expect(pf.additions).toEqual([]);
   });
 });
 
@@ -471,8 +502,8 @@ describe('T16 · reprodutibilidade', () => {
     expect(hub, 'cenário T16 tem um nó em T').toBeTruthy();
     const family = getRoadFamily(hub.tileId)!;
     const dirs = new Set(hub.dirs as Direction6[]);
-    const r1 = resolveRoadConfig({ kind: hub.kind, dirs, family }, registry);
-    const r2 = resolveRoadConfig({ kind: hub.kind, dirs, family }, registry);
+    const r1 = resolveRoadConfig({ kind: hub.kind, dirs, family, tileId: hub.tileId }, registry);
+    const r2 = resolveRoadConfig({ kind: hub.kind, dirs, family, tileId: hub.tileId }, registry);
     expect(r1).toEqual(r2);
     expect(r1).not.toBeNull();
     expect(r1!.tileId).toBe('dirt_path_t_1x1');
