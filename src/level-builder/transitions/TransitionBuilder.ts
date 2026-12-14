@@ -28,6 +28,7 @@ export type TerrainPatchPreset =
   | 'water_shore'
   | 'trans_grass_to_dirt'
   | 'trans_dirt_to_rock'
+  | 'trans_grass_to_rock'
   | 'trans_slope_to_cliff'
   | 'floating_island_small'
   | 'floating_island_large'
@@ -186,6 +187,10 @@ export function evaluatePresetHeight(
       // Sobe suavemente +0,25m de terra (-Z) para platô de rocha (+Z)
       return 0.5 + 0.25 * smooth01(cv);
 
+    case 'trans_grass_to_rock':
+      // Plana a 0,5m (relva e rocha plana partilham o mesmo nível)
+      return 0.5 + interiorWave(cu, cv, 0.03);
+
     case 'trans_slope_to_cliff':
       // Declive que encontra o topo de penhasco a 1,5m
       return 0.5 + 1.0 * smooth01(cv);
@@ -293,6 +298,9 @@ function getBiomeVertexColor(
 
     case 'trans_dirt_to_rock':
       return out.copy(COLOR_DIRT).lerp(COLOR_ROCK, smooth01(v));
+
+    case 'trans_grass_to_rock':
+      return out.copy(COLOR_GRASS).lerp(COLOR_ROCK, smooth01(v));
 
     case 'trans_slope_to_cliff':
       return out.copy(COLOR_GRASS).lerp(COLOR_ROCK, smooth01(v));

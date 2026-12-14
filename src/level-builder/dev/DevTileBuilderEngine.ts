@@ -55,6 +55,12 @@ import {
 } from './DemoShowcaseBuilder';
 import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
 import { planRoadAdaptation, isRoadManaged, type RoadKind } from '../roads/RoadGraph';
+import {
+  isTerrainManaged,
+  planTerrainAdaptation,
+  precheckTerrainCandidate,
+  type TerrainAdaptationPlan,
+} from '../terrain/TerrainAdaptation';
 
 export type BuilderTool = 'place' | 'erase';
 export type BuilderMode = 'build' | 'play';
@@ -181,6 +187,8 @@ export class DevTileBuilderEngine {
   private roadOriginId: string | null = null;
   private roadIndicatorGroup: THREE.Group | null = null;
   private roadLabelSprites: THREE.Sprite[] = [];
+  private terrainIndicatorGroup: THREE.Group | null = null;
+  private terrainLabelSprites: THREE.Sprite[] = [];
   private decorEnabled = true;
   private decorDensity = 0.7;
   private decorSeed = 2026;
@@ -650,8 +658,39 @@ export class DevTileBuilderEngine {
   private adaptRoadNetwork(): number {
     if (this.orientationMode !== 'auto') return 0;
     const plan = planRoadAdaptation(this.asset.instances, this.registry);
+    const updated = this.applyTileChanges(plan.changes);
+    this.updateRoadIndicators(plan.nodes);
+    if (updated > 0) {
+      saveDevLevelToLocalStorage(this.asset);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+    }
+    return updated;
+  }
+
+  /** MISSÃO TERRA — recalcula faces incompatíveis do terreno e converte o que dá. */
+  private adaptTerrainNetwork(): { updated: number; unresolved: number } {
+    if (this.orientationMode !== 'auto') return { updated: 0, unresolved: 0 };
+    const plan = planTerrainAdaptation(this.asset.instances, this.registry);
+    const updated = this.applyTileChanges(plan.changes);
+    this.updateTerrainIndicators(plan);
+    if (updated > 0) {
+      saveDevLevelToLocalStorage(this.asset);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+    }
+    return { updated, unresolved: plan.unresolved.length };
+  }
+
+  /**
+   * Aplica trocas de peça (tileId + rotação) com swap de ocupação e rollback
+   * local por mudança. Só reconstrói as malhas afetadas.
+   */
+  private applyTileChanges(
+    changes: readonly { instanceId: string; tileId: string; rotation: QuarterTurn }[],
+  ): number {
     let updated = 0;
-    for (const ch of plan.changes) {
+    for (const ch of changes) {
       const entry = this.tileEntries.get(ch.instanceId);
       const inst = entry?.instance;
       if (!entry || !inst) continue;
@@ -679,12 +718,6 @@ export class DevTileBuilderEngine {
       this.tilesGroup.add(mesh);
       this.tileEntries.set(ch.instanceId, { instance: inst, def: newDef, built, mesh });
       updated++;
-    }
-    this.updateRoadIndicators(plan.nodes);
-    if (updated > 0) {
-      saveDevLevelToLocalStorage(this.asset);
-      this.syncPhysicsWorldFromAsset();
-      this.rebuildDecorations();
     }
     return updated;
   }
@@ -742,6 +775,128 @@ export class DevTileBuilderEngine {
     }
   }
 
+  /** Gate do modo Automático para peças de terreno (pré-check puro, barato). */
+  private terrainGate(cell: GridOffset): { active: boolean; ok: boolean; reason: string } {
+    if (!this.isAutoAdapt()) return { active: false, ok: true, reason: '' };
+    if (isRoadManaged(this.selectedTileId)) return { active: false, ok: true, reason: '' };
+    if (!isTerrainManaged(this.selectedTileId, this.registry)) return { active: false, ok: true, reason: '' };
+    const pre = precheckTerrainCandidate(
+      this.asset.instances,
+      { tileId: this.selectedTileId, anchor: cell, rotation: this.rotation },
+      this.registry
+    );
+    return {
+      active: true,
+      ok: pre.ok,
+      reason: pre.ok ? '' : pre.reason || 'Sem peça de adaptação para esta fronteira',
+    };
+  }
+
+  /**\U0001F9EA Laboratório de terreno: fronteiras cruas que a adaptação conserta na hora. */
+  public setupTerrainLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('grass_flat_1x1');
+    const add = (x: number, z: number, tileId: string, rotation: QuarterTurn = 0): void => {
+      this.asset.instances.push({
+        instanceId: `lab_${x}_${z}`,
+        tileId,
+        anchorCell: { x, y: 0, z },
+        rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      });
+    };
+    // Remendo A: campo de relva 5×5 com bloco de terra 2×2 no meio (fronteira crua).
+    for (let x = 4; x <= 8; x++) {
+      for (let z = 4; z <= 8; z++) {
+        const isDirt = x >= 5 && x <= 6 && z >= 5 && z <= 6;
+        add(x, z, isDirt ? 'dirt_flat_1x1' : 'grass_flat_1x1');
+      }
+    }
+    // Remendo B: terra junto a laje 0,75m e a relva (duas fronteiras distintas).
+    add(4, 10, 'dirt_flat_1x1');
+    add(5, 10, 'dirt_flat_1x1');
+    add(6, 10, 'rock_ledge_1x1');
+    add(4, 11, 'grass_flat_1x1');
+    add(5, 11, 'grass_flat_1x1');
+    // Remendo C: par de declives (cordilheira) — lados livres, válidos já à entrada.
+    add(10, 4, 'grass_slope_half_1x1', 0);
+    add(10, 5, 'grass_slope_half_1x1', 180);
+    this.rebuildWorldFromAsset();
+    const res = this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🧪 Lab Terreno · ${res.updated} célula(s) adaptada(s)${res.unresolved > 0 ? ` · ⚠ ${res.unresolved} sem peça` : ''} — desenha relva/terra/pedra e as fronteiras resolvem-se sozinhas`;
+    this.emitSnapshot(true);
+  }
+
+  private clearTerrainIndicators(): void {
+    for (const sprite of this.terrainLabelSprites) {
+      sprite.parent?.remove(sprite);
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.terrainLabelSprites = [];
+  }
+
+  /** Indicadores do Lab Terreno: S declive · T transição · E borda · C canto · L laje · K penhasco · W água · ⚠ conflito sem peça. */
+  private updateTerrainIndicators(plan: TerrainAdaptationPlan): void {
+    if (!this.terrainIndicatorGroup) {
+      this.terrainIndicatorGroup = new THREE.Group();
+      this.terrainIndicatorGroup.name = 'terrain_indicators';
+      this.scene.add(this.terrainIndicatorGroup);
+    }
+    this.clearTerrainIndicators();
+    const LETTER: Array<[RegExp, string, string]> = [
+      [/slope/, 'S', '#f59e0b'],
+      [/corner/, 'C', '#a78bfa'],
+      [/ledge/, 'L', '#94a3b8'],
+      [/edge/, 'E', '#4ade80'],
+      [/cliff/, 'K', '#cbd5e1'],
+      [/water_shore/, 'W', '#22d3ee'],
+    ];
+    const unresolvedIds = new Set(plan.unresolved.map((u) => u.instanceId));
+    for (const inst of this.asset.instances) {
+      if (!isTerrainManaged(inst.tileId, this.registry)) continue;
+      const def = this.registry.get(inst.tileId);
+      if (!def) continue;
+      let letter: string | null = null;
+      let color = '#38bdf8';
+      if (def.category === 'transition') {
+        letter = 'T';
+      } else {
+        for (const [re, l, c] of LETTER) {
+          if (re.test(inst.tileId)) {
+            letter = l;
+            color = c;
+            break;
+          }
+        }
+      }
+      const world = gridToWorldAnchor(inst.anchorCell, this.asset.gridSettings);
+      if (letter) {
+        const sprite = makeLabelSprite(letter, color);
+        sprite.position.set(world.x, world.y + 1.6, world.z);
+        sprite.scale.set(0.8, 0.8, 1);
+        this.terrainIndicatorGroup.add(sprite);
+        this.terrainLabelSprites.push(sprite);
+      }
+      if (unresolvedIds.has(inst.instanceId)) {
+        const warn = makeLabelSprite('⚠', '#ef4444');
+        warn.position.set(world.x, world.y + 2.5, world.z);
+        warn.scale.set(1, 1, 1);
+        this.terrainIndicatorGroup.add(warn);
+        this.terrainLabelSprites.push(warn);
+      }
+    }
+  }
+
   public setAutoRotate(enabled: boolean): void {
     this.autoRotate = enabled;
     if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
@@ -770,6 +925,7 @@ export class DevTileBuilderEngine {
     this.rebuildWorldFromAsset();
     this.roadOriginId = null;
     this.clearRoadIndicators();
+    this.clearTerrainIndicators();
     saveDevLevelToLocalStorage(this.asset);
     this.lastMessage = 'Grelha limpa. Escolhe uma peça e clica para construir!';
     this.emitSnapshot(true);
@@ -972,7 +1128,7 @@ export class DevTileBuilderEngine {
     // (sem alterar o estado do utilizador; só a colocação confirma).
     let previewRotation = this.rotation;
     const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
-    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && isRoadManaged(this.selectedTileId))) {
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && (isRoadManaged(this.selectedTileId) || isTerrainManaged(this.selectedTileId, this.registry)))) {
       const solved = solveAutoRotation({
         tileId: this.selectedTileId,
         anchor: cell,
@@ -989,14 +1145,17 @@ export class DevTileBuilderEngine {
       }
     }
 
-    // Modo Automático + peça de rede: tipo/rotação são decisão da adaptação
-    // topológica (adaptRoadNetwork) — aqui só pesa a ocupação.
+    // Modo Automático: tipo/rotação são decisão da adaptação topológica
+    // (estradas → adaptRoadNetwork; terreno → precheckTerrainCandidate).
     const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const terrainGate = this.terrainGate(cell);
     const allowed = managedAuto
       ? check.occupancyOk
-      : this.strictConnectors
-        ? check.canPlace
-        : check.occupancyOk;
+      : terrainGate.active
+        ? terrainGate.ok
+        : this.strictConnectors
+          ? check.canPlace
+          : check.occupancyOk;
     const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
     this.ghostGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
     this.ghostGroup.visible = true;
@@ -1024,7 +1183,7 @@ export class DevTileBuilderEngine {
     this.hoverInfo = {
       cell,
       canPlace: allowed,
-      reasons: check.reasons,
+      reasons: terrainGate.active && !terrainGate.ok ? [terrainGate.reason] : check.reasons,
       checkedFaces: check.checkedFaces,
       occupyingTileName: occName,
     };
@@ -1045,7 +1204,10 @@ export class DevTileBuilderEngine {
         this.tilesGroup.remove(entry.mesh);
         this.tileEntries.delete(occId);
         // MISSÃO ESTRADAS — remover também recalcula a rede toda.
-        if (this.isAutoAdapt()) this.adaptRoadNetwork();
+        if (this.isAutoAdapt()) {
+          this.adaptRoadNetwork();
+          this.adaptTerrainNetwork();
+        }
       }
       this.occupancy.release(occId);
       this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== occId);
@@ -1069,7 +1231,7 @@ export class DevTileBuilderEngine {
     // MISSION 01 — se a rotação atual bloqueia, procura automaticamente a que encaixa.
     let autoApplied = false;
     const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
-    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && isRoadManaged(this.selectedTileId))) {
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && (isRoadManaged(this.selectedTileId) || isTerrainManaged(this.selectedTileId, this.registry)))) {
       const solved = solveAutoRotation({
         tileId: def.id,
         anchor: cell,
@@ -1088,16 +1250,19 @@ export class DevTileBuilderEngine {
       }
     }
 
-    // Modo Automático + peça de rede: tipo/rotação são decisão da adaptação
-    // topológica (adaptRoadNetwork) — aqui só pesa a ocupação.
+    // Modo Automático: tipo/rotação são decisão da adaptação topológica
+    // (estradas → adaptRoadNetwork; terreno → precheckTerrainCandidate).
     const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const terrainGate = this.terrainGate(cell);
     const allowed = managedAuto
       ? check.occupancyOk
-      : this.strictConnectors
-        ? check.canPlace
-        : check.occupancyOk;
+      : terrainGate.active
+        ? terrainGate.ok
+        : this.strictConnectors
+          ? check.canPlace
+          : check.occupancyOk;
     if (!allowed) {
-      this.lastMessage = `Bloqueado: ${check.reasons[0] ?? 'Incompatível'}`;
+      this.lastMessage = `Bloqueado: ${terrainGate.active && !terrainGate.ok ? terrainGate.reason : check.reasons[0] ?? 'Incompatível'}`;
       this.emitSnapshot(true);
       return;
     }
@@ -1126,13 +1291,20 @@ export class DevTileBuilderEngine {
     this.tilesGroup.add(mesh);
     this.tileEntries.set(instanceId, { instance: inst, def, built, mesh });
 
-    // MISSÃO ESTRADAS — em modo Automático, a colocação dispara a adaptação da rede.
+    // MISSÃO ESTRADAS/TERRA — a colocação dispara a adaptação da família certa.
     const roadUpdated = this.isAutoAdapt() && isRoadManaged(def.id) ? this.adaptRoadNetwork() : 0;
+    let terrainUpdated = 0;
+    let terrainUnresolved = 0;
+    if (this.isAutoAdapt() && !isRoadManaged(def.id) && isTerrainManaged(def.id, this.registry)) {
+      const tr = this.adaptTerrainNetwork();
+      terrainUpdated = tr.updated;
+      terrainUnresolved = tr.unresolved;
+    }
 
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadUpdated > 0 ? ` · rede: ${roadUpdated} peça(s)` : ''}`;
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadUpdated > 0 ? ` · rede: ${roadUpdated} peça(s)` : ''}${terrainUpdated > 0 ? ` · terreno: ${terrainUpdated} célula(s)` : ''}${terrainUnresolved > 0 ? ` · ⚠ ${terrainUnresolved} conflito(s) sem peça` : ''}`;
     this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
