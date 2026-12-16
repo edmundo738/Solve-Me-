@@ -56,6 +56,7 @@ import {
 import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
 import { planRoadAdaptation, isRoadManaged, isBridgeTile, type RoadKind } from '../roads/RoadGraph';
 import { solveWfcRegion } from '../wfc/WfcSolver';
+import { createWindIslandLevelAsset } from './WindIslandMapBuilder';
 import {
   isTerrainManaged,
   planTerrainAdaptation,
@@ -730,6 +731,30 @@ export class DevTileBuilderEngine {
     this.lastMessage = `🎲 WFC · ${added} peças · seed ${seed} · ${res.stats.backtracks} retrocesso(s)`;
     this.emitSnapshot(true);
     return { ok: true, added, seed, backtracks: res.stats.backtracks };
+  }
+
+  /**
+   * MAPA ILHA DO VENTO — teste "Sonic × Mario": pradaria de relva, circuito
+   * de caminho, subida de plataformas até ao encaixe no cume. Construído só
+   * com peças do catálogo e validado com o validador real (nasce estável).
+   */
+  public loadWindIslandMap(): { ok: boolean; added: number } {
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.clearAllTiles();
+    const asset = createWindIslandLevelAsset(this.registry);
+    let added = 0;
+    for (const inst of asset.instances) {
+      if (this.instantiateTileInstance({ ...inst })) added += 1;
+    }
+    this.adaptRoadNetwork(); // nasce no ponto fixo → não deve alterar nada
+    this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🗺️ Ilha do Vento · ${added} peças · relva → circuito → escada → cume (encaixe)`;
+    this.emitSnapshot(true);
+    return { ok: true, added };
   }
 
   private isAutoAdapt(): boolean {

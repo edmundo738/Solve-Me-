@@ -393,6 +393,14 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
           </button>
           <button
             type="button"
+            onClick={() => engineRef.current?.loadWindIslandMap()}
+            className="rounded-xl border border-[#2A2018]/20 bg-[#2b2620] px-2.5 py-1.5 text-xs font-bold text-[#7fd4a8] hover:opacity-90"
+            title="Mapa de teste Sonic × Mario: pradaria de relva, circuito de caminho, subida de plataformas até ao encaixe no cume — só peças do catálogo"
+          >
+            🗺️ Ilha do Vento
+          </button>
+          <button
+            type="button"
             onClick={() => engineRef.current?.clearAllTiles()}
             className="flex items-center gap-1 rounded-xl border border-[#2A2018]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#221A14] hover:bg-[#EFE2CE]"
             title="Limpar mapa"
