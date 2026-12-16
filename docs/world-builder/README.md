@@ -110,3 +110,10 @@ It also records the designer's play-session observations of Townscaper: intent-d
 ## Latest research addition — Townscaper
 
 [Checkpoint CP-0004](checkpoints/CP-0004-townscaper-transitions-and-topology.md) records a new study of the Townscaper development process: deliberate transitions, the evolution from Brick Block through Bad North and Night Call, irregular quadrilateral topology, structural selection before decoration, edit-triggered re-evaluation, special recipes, and the separation of visual connectivity from gameplay navigability. These are research findings and candidate lessons, not approved Solve-Me architecture. See [Studies and references](01-STUDIES-AND-REFERENCES.md).
+
+
+## Latest spatial-topology decision — 17 December 2026
+
+[Checkpoint CP-0006](checkpoints/CP-0006-irregular-adaptive-spatial-grid.md) records the designer's confirmation that Solve-Me must support an irregular/adaptive spatial grid. Regions may vary in shape and size. Assets/components adapt to their region and available space, while visible geometry may extend beyond logical boundaries when needed for aesthetics, continuity, merging and transitions. Logical ownership, visual bounds, permitted overhang, structural validity and gameplay collision must remain distinct concerns. The exact topology and algorithms are still open.
+
+The [implementation super prompt](SUPER-PROMPT-IRREGULAR-ADAPTIVE-GRID.md) translates this direction into an audit-first refactor and staged implementation brief. It is a task brief, not evidence that implementation has begun or passed validation.
