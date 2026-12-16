@@ -298,3 +298,91 @@ Spatial model, grid or voxel use, cell size, footprints, connector schema, road 
 
 ### Next work
 Continue collecting reference material and concrete construction examples. Use those to define individual rules and test cases. Do not treat the builder architecture as settled until these rules have been examined together.
+
+## 16. Adaptive terrain construction, material transitions and emergent geometry
+
+**CONFIRMED BY DESIGNER — DISCUSSION OF 16 DECEMBER 2026; detailed rules remain open**
+
+The designer clarified that the builder must recognize and construct structural relationships that do not yet exist physically between placed assets. Position, orientation, dimensions, geometry, material identity and the wider construction context may provide evidence of a potential relationship. Physical contact is therefore not a prerequisite for analysis. A potential relationship is not automatically a command to connect: the system must interpret it under explicit rules and designer intent.
+
+### Example: building a floating grass island from a flat starting surface
+
+The designer may begin a level by placing grass blocks until they form an approximately 20-metre flat starting area. The builder should recognize the resulting surface as a larger terrain composition, rather than treating each block as an isolated cube. It may then propose or generate suitable outer edges, soil exposure, drops and underside structure. As the designer adds, removes, moves or adjusts blocks, the composition should be re-evaluated and its border and shape adapted. The designer must remain able to pull an edge, introduce irregularities and manually influence the final silhouette.
+
+A floating platform is a distinct contextual case. Where a terrain mass is suspended in the air rather than resting on a supporting landscape, the system may construct a coherent underside and volume. A triangular or tapered underside was offered as an example, not as a universal rule. The result should be derived from the actual footprint, dimensions, shape, style and applicable construction rules; it should not be forced into one primitive shape.
+
+### Layered terrain and material transitions
+
+A grass terrain composition may contain a walkable grass surface, soil beneath it and rock as a deeper substrate. The layers should form a convincing, gradual visual and structural composition. The system may need to coordinate surface geometry, side profiles, underside geometry, material regions and transition modules. The representation is not decided: separate meshes, generated meshes, material blending, modular layers, volumetric data or a hybrid remain candidates.
+
+Material identity and placement context should influence transitions. For example, a grass region meeting a rock region may use an intermediate sequence such as grass, grass with scattered stones, stony soil, and exposed rock. Another context may require a more direct soil-to-rock transition. A rock piece placed on top of grass may be treated differently from a rock mass placed beside a grass terrain edge. The system must interpret the designer's placement and the local configuration rather than applying one universal material blend.
+
+The designer wants rules that can express ecological or artistic progression, such as vegetation gradually becoming sparse over increasingly stony ground before a rocky mountain face appears. These are rule-governed transitions, not arbitrary decorative noise. The exact transition families, ordering constraints, exceptions and authoring controls remain to be designed.
+
+### Adaptive response to edits
+
+The designer described the construction as having a relatively calm or stable configuration until an edit changes its conditions. Adding, moving or removing a piece may increase the number of possible arrangements and trigger re-evaluation. The system then searches for a new coherent configuration under its rules. This analogy describes a responsive constraint system, not literal physical anger, autonomous goals or unconstrained randomness.
+
+The desired response is bounded and explainable:
+- an edit changes the relevant conditions and candidate possibilities;
+- the system identifies affected relationships and regions;
+- it searches for valid adaptations, transitions or structural rewrites;
+- it preserves accepted and unaffected work wherever possible;
+- it respects explicit designer choices and locks;
+- it reports unresolved conflicts instead of silently violating rules.
+
+### Terrain on top of authored or generated landforms
+
+The builder should not be limited to constructing small floating islands or block-based terrain. The designer also wants to create larger, open, explorable areas using an optimized terrain foundation, then use the same family of construction capabilities to place and adapt structures on top of that terrain. The system must therefore be investigated for both modular terrain composition and construction over an existing larger terrain surface. The relationship between terrain representation, surface sampling, spatial analysis and upper-level assets is still open.
+
+## 17. Candidate techniques: a cooperative system, not a single algorithm
+
+**CONFIRMED DIRECTION; technical division of responsibility remains a research task**
+
+The designer wants WFC to remain the principal reference and a major candidate for constraint-based pattern selection, while also investigating Graph Grammar and graph rewriting for structural relationships and transformations that WFC may not naturally express. Procedural geometry and other specialized methods may support both. No technique is assumed to solve the complete World Builder problem.
+
+Candidate responsibilities to investigate include:
+- **WFC / constraint propagation:** maintaining domains of possible local patterns or modules, enforcing compatibility, propagating restrictions and using frequencies to influence valid variation.
+- **Graph representation and graph analysis:** representing pieces, regions, connectors, boundaries and their relationships, including potential relationships before physical connection.
+- **Graph Grammar / graph rewriting:** describing or learning structural rewrite rules that can replace or expand substructures while preserving required interfaces or boundary conditions. Solve-Me's rules must be deliberately authored, constrained and validated for the game's needs; blindly copying a research method is not the goal.
+- **Spatial and geometric analysis:** reasoning about position, orientation, distance, overlap, surfaces, volumes, boundaries and shape compatibility.
+- **Procedural geometry:** producing or adapting terrain profiles, layered volumes, borders, junctions and transition geometry where discrete assets alone are insufficient.
+- **Validation and designer control:** checking structural, visual and gameplay constraints, preserving explicit decisions and explaining failure.
+
+These are candidate responsibilities, not a finalized architecture. Research must identify where methods complement one another, where they overlap, where their representations conflict, and whether a simpler deterministic rule or geometric method is preferable for a particular problem. More supporting systems may be introduced if evidence shows a real need.
+
+### Frequencies, branching and combinations
+
+The designer specifically wants to investigate how combinations can have frequencies or weights, how structures can branch, and how the system can form useful combinations without requiring every result to be a pre-authored external asset. This raises separate questions: whether frequencies belong to WFC pattern selection, graph rewrite rules, recipes or another layer; how branching is represented; and how generated geometry remains bounded, valid and artistically coherent. These are research questions, not a decision to make every structure fully procedural.
+
+### Important boundary
+
+“Entropy” in the WFC sense describes uncertainty or the number/distribution of remaining possibilities in a solver's domain. The designer's animal analogy is a useful description of the overall adaptive response, but it must not be mistaken for a precise algorithmic definition. We must define which variables have domains, what constraints change after an edit, how the affected region is selected, and what stopping or escalation conditions apply.
+
+## 18. Newly confirmed requirements and unresolved details
+
+### Confirmed by the designer
+- The builder must recognize potential structural relationships before assets physically touch, using spatial and geometric evidence.
+- Adaptive composition remains the dominant behavior; proximity must not force a connection.
+- The designer expects terrain borders, drops, irregularities and layered undersides to adapt as the placed blocks change.
+- Grass, soil and rock must be able to form context-sensitive, rule-governed transitions.
+- Floating terrain and terrain built over a larger landform are both important use cases.
+- WFC is the principal research reference for constraint-based pattern composition; Graph Grammar/rewriting is also to be studied and potentially combined with it.
+- Procedural geometry and further specialized systems may support the combined builder.
+- Frequencies, branching and combinations that do not depend entirely on pre-authored external assets are important research topics.
+- No single technique is presumed sufficient; methods should complement one another where useful.
+
+### Still open
+- Exact definition and thresholds for potential relationships and spatial influence.
+- How to distinguish a deliberate gap from a gap that should receive a transition or bridge.
+- How terrain footprints, surfaces, volumes and floating undersides are represented.
+- Whether and how a default border profile is generated from a flat grass region.
+- How the designer edits generated irregularity and how those edits become constraints or source geometry.
+- Material-transition grammar, hard requirements, preferences and exceptions.
+- How graph nodes/edges correspond to assets, surfaces, regions, boundaries and potential connections.
+- How graph rewrites preserve interfaces and avoid invalid geometry.
+- How WFC domains interact with graph rewrites and geometric generation.
+- How frequencies are measured, authored or learned, and how they interact with hard constraints.
+- How branches are created, limited, merged and validated.
+- How large terrain foundations expose suitable surfaces for construction above them.
+- Performance and update scope for large open areas.
