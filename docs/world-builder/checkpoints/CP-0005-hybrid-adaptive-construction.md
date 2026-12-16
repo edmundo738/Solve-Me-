@@ -216,3 +216,50 @@ Solve-Me should therefore investigate:
 The system should feel helpful and expressive rather than intrusive. It should offer structure, connections, transitions and details that make the designer want to continue building, while preserving the ability to redirect, protect or manually redesign the result.
 
 This is a design direction to investigate, not approval to copy Townscaper's code, assets, exact topology or algorithms.
+
+
+## 13. Bounded adaptive reaction: local-first, dependency-aware expansion
+
+**CONFIRMED BY DESIGNER — 17 December 2026**
+
+A designer edit must trigger reactions where appropriate, but those reactions must not compromise the whole world. The system should adapt a small affected part, structure or group of structures that depends directly or indirectly on the edit — not indiscriminately rebuild the entire composition.
+
+The designer also wants the local and regional approaches combined intelligently, rather than choosing one as an exclusive strategy.
+
+### 13.1 Local-first reaction
+
+- Begin with the edited element and its immediate spatial/compositional neighborhood.
+- Preserve valid existing geometry and placements.
+- Expand the affected area only when an actual dependency or incompatibility requires it.
+- Affected elements may include indirectly dependent structures, not only direct neighbors.
+
+### 13.2 Dependency is not the same as connectivity
+
+Being physically or topologically connected to the edited area is not, by itself, sufficient reason to rebuild an element. The system must ask whether the edit changes a condition that the element depends on: for example, support, access, alignment, boundary continuity, surface compatibility, structural role or a shared geometric interface.
+
+A distant or indirectly connected element may need adaptation if a real dependency propagates to it. Conversely, a connected region that remains valid should remain untouched.
+
+### 13.3 Bounded impact region
+
+The system should maintain an impact region/set that can expand from local to regional scope as required. Expansion is driven by discovered dependencies, not by a fixed global radius or by blindly traversing every connected element.
+
+The process should stop at valid boundaries: elements whose relevant constraints remain satisfied do not need to be reconstructed merely because they are nearby or connected.
+
+### 13.4 Preserve the valid whole
+
+The adaptation plan should:
+1. identify the edit and its direct effects;
+2. discover affected dependencies;
+3. expand the impact set only as necessary;
+4. preserve unaffected and still-valid elements;
+5. adapt or regenerate only the invalid/necessary subset;
+6. validate the resulting local composition and its boundary against the preserved world;
+7. report unresolved conflicts rather than silently damaging protected designer decisions.
+
+This combines local incremental adaptation with regional composition-level reasoning. It does not authorize full-world regeneration as the default.
+
+### 13.5 Open technical questions
+
+Still to investigate: how dependencies are represented; how the impact set is computed; how shared geometry/interfaces are owned; how to avoid cycles and oscillating adaptations; how to make the process deterministic, undoable and performant. No specific graph, spatial index, solver or mesh architecture is approved yet.
+
+**Design principle:** react as far as the consequences genuinely reach, but no farther.
