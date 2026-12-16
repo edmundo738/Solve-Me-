@@ -1,46 +1,90 @@
 # Solve-Me — World Builder Research
 
-> Estado: investigação e conceção. Ainda não é uma especificação técnica fechada.
+**Audience:** designer, programmers, technical artists, reviewers and AI agents contributing to Solve-Me.  
+**Purpose:** provide a self-contained record of the intended modular world/level construction system, the reasoning behind its requirements, the research informing it, and the decisions still awaiting investigation.
 
-Este espaço regista a visão, as decisões confirmadas, as referências estudadas, as hipóteses e os checkpoints do futuro sistema de construção modular/procedural do Solve-Me.
+> **Project status:** research and design. This is not a final technical specification, and it does not authorize implementation choices that have not been approved.
 
-## Índice
+## What is Solve-Me and what is this work about?
 
-- [Visão e requisitos iniciais](00-VISION-AND-REQUIREMENTS.md)
-- [Estudos e referências](01-STUDIES-AND-REFERENCES.md)
-- [Questões em aberto](02-OPEN-QUESTIONS.md)
-- [Checkpoints](checkpoints/CP-0001-initial-vision.md)
+Solve-Me is a 3D platform/adventure game project. Its intended levels may combine natural-looking terrain, paths, platforms, floating structures and fantasy environments. The project needs a construction workflow that lets a designer place and shape modular elements while a procedural system helps those elements fit together visually, spatially and, where relevant, structurally and for gameplay.
 
-## Como vamos trabalhar
+The goal is not merely to scatter random tiles or to preserve whatever construction code happens to exist today. The goal is to discover and build a system that serves the intended game and its visual identity.
 
-1. **Ouvir e recolher:** transcrições, vídeos, imagens, relatórios, exemplos e explicações do designer.
-2. **Extrair evidências:** separar o que a referência realmente demonstra da nossa interpretação.
-3. **Formular regras:** descrever entradas, condições, resultados, exceções e conflitos.
-4. **Comparar alternativas:** identificar vantagens, custos, riscos e limitações.
-5. **Validar:** construir exemplos e casos-limite antes de aprovar uma regra.
-6. **Registar:** atualizar decisões, questões abertas e checkpoint.
-7. **Só depois implementar:** nenhuma arquitetura ou sistema é considerado aprovado apenas por ter sido sugerido.
+## Start here
 
-## Etiquetas de conhecimento
+1. [Vision, requirements and design rationale](00-VISION-AND-REQUIREMENTS.md) — what the system is meant to do and why.
+2. [Studies and references](01-STUDIES-AND-REFERENCES.md) — what has been learned from WFC, Bad North, Townscaper and Minecraft, with evidence separated from interpretation.
+3. [Open questions](02-OPEN-QUESTIONS.md) — unresolved design and engineering problems.
+4. [Checkpoint CP-0002](checkpoints/CP-0002-context-and-reboot-principle.md) — documentation review and the newly recorded principle that the current implementation is not sacred.
+5. [Checkpoint CP-0001](checkpoints/CP-0001-initial-vision.md) — historical record of the first captured vision.
 
-- **CONFIRMADO PELO DESIGNER** — intenção ou decisão expressa pelo designer.
-- **OBSERVADO NA REFERÊNCIA** — informação que a fonte estudada demonstra ou afirma.
-- **HIPÓTESE** — proposta nossa ainda não validada.
-- **EM ABERTO** — questão que exige conversa, estudo ou teste.
-- **REJEITADO / NÃO ASSUMIR** — caminho que não deve ser tratado como requisito.
+## Working vocabulary
 
-## Regra de integridade
+- **Designer:** the person directing the game's creative and level-design intent.
+- **Asset / piece:** a reusable authored element, such as a grass section, rock, road segment or platform.
+- **Module:** a smaller reusable part that may contribute to an asset or a transition.
+- **Composition:** a group of pieces whose spatial arrangement is interpreted together.
+- **Connector:** information or geometry describing how an element can meet, continue or relate to another element.
+- **Transition:** a piece or generated adaptation that makes two different shapes, heights, widths, materials or directions meet.
+- **Rule:** a condition that determines which arrangements are allowed, preferred or rejected.
+- **Recipe:** a named multi-part arrangement or special composition that the system can recognize or produce.
+- **WFC (Wave Function Collapse):** a constraint-based pattern-generation technique under study; it is not yet the chosen architecture for the whole builder.
 
-Não afirmar que uma regra foi decidida quando é apenas uma hipótese. Não fingir que uma referência demonstra algo que não demonstra. Não repetir perguntas já respondidas sem explicar por que motivo é necessário reabri-las. Quando houver incerteza ou perda de contexto, declarar isso explicitamente e consultar este registo.
+These terms are working definitions. Their formal data structures and exact semantics remain to be designed.
+
+## Knowledge labels
+
+- **CONFIRMED BY DESIGNER** — explicitly stated project intent or decision.
+- **OBSERVED IN SOURCE** — information directly reported by a supplied reference or source.
+- **INTERPRETATION** — a possible lesson inferred from a source or discussion.
+- **HYPOTHESIS** — a proposed Solve-Me solution not yet accepted or tested.
+- **OPEN** — requires further discussion, research or experiment.
+- **DO NOT ASSUME** — a tempting conclusion that has not been established.
+
+## Documentation and decision discipline
+
+Every substantial design decision should explain:
+1. the problem being solved;
+2. the context and example that exposed the problem;
+3. the alternatives considered;
+4. the selected behavior and why;
+5. exceptions, limitations and unresolved cases;
+6. whether the statement is confirmed, inferred or hypothetical.
+
+Do not write shorthand such as “use C” without restating what C means. Conversation option labels are not meaningful to a reader who was not present.
+
+Do not turn a suggestion into a requirement merely because it appears in a document. Do not claim that a reference proves something it did not demonstrate. Do not repeat a question already answered unless new evidence makes it necessary to reopen it; if reopened, explain why.
+
+## Implementation independence and reboots
+
+The current codebase is not the definition of the intended game and is not automatically the correct foundation for future systems. Existing code, assets and architecture must be evaluated against the approved design goals and acceptance criteria.
+
+The project may undergo refactors, reboots, remakes, deletions or complete subsystem replacements when evidence shows that the current approach is unsuitable. Existing implementation is a candidate to inspect and reuse, not something to defend merely because time has been invested in it.
+
+This does **not** mean deleting work impulsively. Before a destructive change, identify what is wrong, what must be preserved, what can be reused, what must be replaced, and how the replacement will be validated. A prototype or implementation is successful only when it meets the intended requirements, not because code exists or runs.
+
+## Research-to-implementation workflow
+
+1. Collect the designer's explanations, reference videos, transcripts, images and reports.
+2. Describe the problem in standalone language, with concrete examples.
+3. Extract what the source actually shows; separate it from our interpretation.
+4. Compare candidate techniques and identify trade-offs.
+5. Formulate explicit rules, exceptions and conflict behavior.
+6. Create representative and edge-case test scenarios.
+7. Review the rules with the designer and record approval or revision.
+8. Only then specify architecture and implementation.
+9. Implement incrementally with evidence, tests and checkpoints.
+10. Reassess or replace an implementation if it fails the intended requirements.
 
 ## Checkpoints
 
-Cada checkpoint deve indicar:
-- o que foi acrescentado;
-- decisões confirmadas;
-- hipóteses ainda não confirmadas;
-- referências analisadas;
-- questões em aberto;
-- próximo passo recomendado.
+Each checkpoint records:
+- new information and its origin;
+- decisions confirmed by the designer;
+- hypotheses and unresolved questions;
+- changes to documents or requirements;
+- evidence or tests available;
+- next investigation step.
 
-O branch `docs/world-builder-research` mantém esta documentação separada da branch principal. Nenhum código de jogo foi alterado neste checkpoint.
+Documentation is kept on the separate `docs/world-builder-research` branch. This branch is not the game's main implementation branch.
