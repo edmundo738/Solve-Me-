@@ -186,3 +186,86 @@ For each new video, article, game or technical reference, record:
 ## 8. Research integrity
 
 Do not turn an inference into a fact about the reference. Do not turn a fact about another game into an automatic requirement for Solve-Me. If a transcript is incomplete or a technical detail is unknown, say so. Prefer a small, accurate statement over a confident but unsupported explanation.
+
+## 9. Graph Grammar and graph rewriting — structural rules beyond fixed tile adjacency
+
+### Why it is relevant
+
+The designer supplied a full transcript of a research presentation about Graph Grammar for procedural shape generation. The presentation is being studied because Solve-Me needs to reason about structural relationships, substitutions and branching that may not be naturally represented as a fixed set of neighboring tiles. This is a candidate source of ideas, not an approved implementation blueprint.
+
+### What the supplied presentation reports
+
+The presenter connects the work to earlier Model Synthesis research (2007), which the presenter says inspired WFC and shares closely related algorithmic ideas. The presentation identifies a limitation of tile-based approaches: generated shapes tend to be constrained by geometries that fit a grid. Attempts to relax the grid do not necessarily remove all of its limitations.
+
+The presented approach uses graphs (vertices and edges) and graph grammars (rules that rewrite one graph structure into another). The grammar is learned automatically from an example shape rather than requiring every rewrite rule to be manually authored. The presentation describes the following pipeline:
+
+1. Start with an input shape made from faces, vertices and edges.
+2. Split the shape into smaller units called primitives.
+3. consider possible ways of joining those primitives.
+4. Organize the combinations into a hierarchy.
+5. Derive graph rewrite rules from that hierarchy.
+6. Generate new graphs that are locally similar to parts of the example, without requiring the complete output to reproduce the same global shape.
+7. Assign positions and geometry to graph vertices and edges.
+8. Add geometric detail and decorations, such as turning selected edges into towers.
+
+The presentation describes a Graph Boundary representation. Faces can have labels or colors; edges are labeled using their angle and the colors on their left and right sides. Edges can be split into half-edges and joined. A complete graph has no dangling half-edges. Boundary traversal also records turns; the presenter explains how positive and negative turns contribute to recognizing closed cycles and a full 360-degree turn. Structures with matching Graph Boundaries can be substituted while preserving the required interface, with geometric adjustments described as parallel morphs.
+
+The grammar construction process builds combinations of primitives in generations. A candidate graph may be simplified using an existing rule; if it can be reduced, the graph and descendants can be removed from the hierarchy and a rule recorded. The goal is for complete graphs to be reducible to the empty graph, so reversing the rules can construct them. The presenter notes that hierarchy growth can become too large to guarantee this for all cases.
+
+For generation, the method starts from an empty graph and applies rules iteratively. Vertex and edge positions are determined through equations involving edge length and direction, assembled into a matrix and solved using its null space. Candidate solutions that produce intersections are rejected and sampled again. The presentation also discusses bending or deforming edges, extending the approach to 3D, and adding textures and decorations after structural generation.
+
+### Reported limitations and caveats
+
+- Generation is substantially random and offers limited direct control; optimization could guide it, but may be slow.
+- The graph hierarchy can grow rapidly.
+- The presented method mainly handles polygonal forms; circular curves are not directly handled without extension.
+- It assumes clean input shapes and does not handle noisy input well.
+- Geometric intersections are handled through rejection and resampling, which may be inefficient.
+- Frequencies of subgraphs could influence rule probabilities, but the presenter says this was not implemented in the described work.
+- The presentation does not establish a complete interactive level editor, designer-lock workflow, incremental updates for a changing level, gameplay validation or material-transition system.
+
+### Interpretation for Solve-Me
+
+Potentially transferable ideas include:
+- representing a construction as a graph of structural parts and relationships;
+- recognizing a substructure and replacing it with another structure that preserves a defined boundary/interface;
+- using rewrite rules to expand, branch or reorganize structures;
+- separating a simplified structural representation from the final detailed visual geometry;
+- learning candidate structural patterns from authored examples, if this proves more useful than manually defining every rule.
+
+The most important distinction for Solve-Me is that graph rewriting could describe how structures relate and transform, while geometric generation produces their physical shape. These responsibilities should be tested separately. A graph rewrite that is topologically valid may still produce impossible, ugly, intersecting or unplayable geometry.
+
+### Questions and risks for Solve-Me
+
+- What should graph nodes and edges represent: assets, surfaces, regions, connectors, boundaries, or several graph layers?
+- How are potential relationships represented before pieces touch?
+- What boundary/interface must remain invariant during a rewrite?
+- Which rules are hard constraints, preferences or weighted alternatives?
+- Should Solve-Me learn rules from examples, author them manually, or combine both?
+- How are rules constrained by designer locks and manually edited geometry?
+- How are rewrite cascades bounded during interactive editing?
+- How are intersections, self-intersections, invalid thickness and gameplay failures detected?
+- Can graph rewriting and WFC share a compatible representation, or should they exchange constraints through an explicit interface?
+- When is a direct geometric operation simpler and more reliable than a graph rewrite?
+
+### Research integrity
+
+This section records the supplied presentation, not an independently verified implementation or a claim that the method is suitable unchanged for Solve-Me. The presentation's exact title, author and publication details were not supplied here; do not invent them. Graph Grammar remains a candidate technique to investigate, not an approved architecture.
+
+## 10. Combined research direction: constraint solving, structural rewriting and geometry
+
+The designer clarified that WFC, Graph Grammar/graph rewriting and procedural geometry should be investigated as cooperating approaches. The intent is not to use Graph Grammar only for mesh modeling. Its possible role includes structural relationships, recognition, substitution and branching. WFC remains a major reference for pattern domains, compatibility, propagation and frequency-guided choices. Geometry generation may then create or adapt the actual terrain and transitions.
+
+A useful research decomposition is:
+- **Constraint layer:** what configurations are allowed or preferred under current conditions?
+- **Structural layer:** what parts relate, what larger structures do they form, and what rewrites or branches are possible?
+- **Geometric layer:** what actual surfaces, volumes, borders and transitions realize the selected structure?
+- **Validation layer:** does the result satisfy structural, visual, designer and gameplay requirements?
+
+This decomposition is only a way to organize experiments. It must not be mistaken for a finalized architecture or a requirement that every edit invokes every method. A simple rule may be better than WFC or graph rewriting for a particular transition.
+
+## 11. New design example: adaptive layered terrain
+
+The designer described building an initially flat grass area from placed blocks, then expecting the builder to create suitable outer borders and drops. Further block placement or movement should cause the border and irregularities to adapt. Floating terrain may need a layered underside: grass at the walkable surface, soil below, and rock deeper down. Where grass meets rock, the builder may create context-dependent intermediate zones such as grass with stones and stony soil. A rock placed above a grass surface may require a different result from rock placed beside the terrain edge.
+
+This example creates research questions that the earlier tile-compatibility references do not answer by themselves: how to infer a larger terrain region from pieces, generate a coherent volume, preserve designer-authored irregularities, coordinate material transitions, and construct on top of a large existing terrain foundation.
