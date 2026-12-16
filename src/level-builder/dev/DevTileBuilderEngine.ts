@@ -55,6 +55,7 @@ import {
 } from './DemoShowcaseBuilder';
 import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
 import { planRoadAdaptation, isRoadManaged, isBridgeTile, type RoadKind } from '../roads/RoadGraph';
+import { solveWfcRegion } from '../wfc/WfcSolver';
 import {
   isTerrainManaged,
   planTerrainAdaptation,
@@ -120,6 +121,9 @@ const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _hitPt = new THREE.Vector3();
 const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+/** MISSÃO WFC — contador para semear runs distintos (seed visível na UI). */
+let wfcRunCounter = 0;
 
 export class DevTileBuilderEngine {
   private container: HTMLElement;
@@ -678,6 +682,54 @@ export class DevTileBuilderEngine {
     this.rebuildDecorations();
     this.lastMessage = `🧪 Lab Pontes · ${res.added} tabuleiro(s) sobre o vazio — apaga um topo e as pontes sem âncora caem sozinhas`;
     this.emitSnapshot(true);
+  }
+
+  /**
+   * MISSÃO WFC — Wave Function Collapse real sobre o catálogo (12×12 centrado
+   * na origem). Só coloca módulos que passam na validação de pares REAL do
+   * motor; limpa o mapa primeiro (cada clique é um mundo novo).
+   */
+  public runWfcGeneration(): { ok: boolean; added: number; seed: number; backtracks: number; reason?: string } {
+    wfcRunCounter += 1;
+    const seed = (Date.now() + wfcRunCounter * 7919) & 0x7fffffff;
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.clearAllTiles();
+    const res = solveWfcRegion({
+      registry: this.registry,
+      minX: -6,
+      maxX: 5,
+      minZ: -6,
+      maxZ: 5,
+      seed,
+    });
+    if (!res.ok) {
+      this.lastMessage = `· ⚠ WFC falhou: ${res.stats.reason} (seed ${seed})`;
+      this.emitSnapshot(true);
+      return { ok: false, added: 0, seed, backtracks: res.stats.backtracks, reason: res.stats.reason };
+    }
+    let added = 0;
+    for (const p of res.placements) {
+      const inst: TileInstance = {
+        instanceId: p.instanceId,
+        tileId: p.tileId,
+        anchorCell: { ...p.anchor },
+        rotation: p.rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      };
+      if (this.instantiateTileInstance(inst)) added += 1;
+    }
+    // adaptação honesta (deve ser quase neutra: o WFC já garante os pares)
+    this.adaptRoadNetwork();
+    this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🎲 WFC · ${added} peças · seed ${seed} · ${res.stats.backtracks} retrocesso(s)`;
+    this.emitSnapshot(true);
+    return { ok: true, added, seed, backtracks: res.stats.backtracks };
   }
 
   private isAutoAdapt(): boolean {
