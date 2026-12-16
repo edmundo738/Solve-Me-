@@ -142,3 +142,71 @@ The questions are grouped by problem area. They should be answered gradually thr
 ## Priority rule
 
 Work on one question or closely related group at a time. Prefer concrete examples and visual references. Do not ask the designer to answer questions already resolved in the decision record. If new evidence requires revisiting a previous decision, explain what changed and why.
+
+## L. Potential structural relationships before physical contact
+
+**Why this matters:** The designer explicitly confirmed that the builder must recognize and construct relationships that do not yet physically exist between assets. Position, orientation, dimensions, geometry and context can provide evidence. This does not mean every nearby element must be connected.
+
+- [ ] What evidence establishes a potential relationship between two pieces or regions?
+- [ ] How should distance, orientation, scale, shape similarity and material identity contribute?
+- [ ] How are candidate relationships represented before a physical connector or bridge exists?
+- [ ] How does the system distinguish a meaningful potential connection from accidental proximity?
+- [ ] How does it preserve intentional separation, gaps, holes and independent floating islands?
+- [ ] If one candidate piece moves, which inferred relationships must be invalidated or recalculated?
+- [ ] Can the system propose a relationship without immediately generating geometry?
+
+## M. Adaptive terrain shape, borders and floating structures
+
+**Why this matters:** The designer described starting with a flat grass area assembled from blocks, then expecting the builder to recognize the larger surface and construct appropriate outer borders, drops and irregularities. Additional placements and manual adjustments should cause the composition to adapt. Floating terrain is another important case and may require a coherent underside and layered volume.
+
+- [ ] How is a larger terrain surface inferred from individually placed pieces?
+- [ ] What conditions determine the initial border, drop, cliff or underside profile?
+- [ ] How can the designer pull, sculpt or irregularize an automatically generated border?
+- [ ] How do manual edits become protected geometry, constraints or source shapes?
+- [ ] How is a floating landform distinguished from terrain resting on or embedded in a larger landmass?
+- [ ] When is a tapered or triangular underside appropriate, and what other profiles are valid?
+- [ ] How are overhangs, thickness, cavities and irregular silhouettes represented?
+- [ ] How can the same construction capabilities operate over a large pre-existing terrain foundation?
+- [ ] How are generated terrain meshes optimized without losing the required composition quality?
+
+## N. Layered materials and transition rules
+
+**Why this matters:** Grass, soil and rock should form coherent layers and context-sensitive transitions. The designer wants transitions that express a meaningful progression, not arbitrary texture noise or a universal blend.
+
+- [ ] Which material and terrain families exist, and what are their possible vertical and lateral relationships?
+- [ ] Which transitions are mandatory, preferred or optional?
+- [ ] Can a grass-to-rock transition require intermediate stony grass or stony soil?
+- [ ] How does the rule differ when rock is placed on top of grass versus beside a grass terrain edge?
+- [ ] How are gradual material transitions coordinated with actual geometry and thickness?
+- [ ] Are transitions represented by assets, generated meshes, material masks, graph rewrites, WFC patterns or combinations?
+- [ ] How can transition rules support deliberate exceptions authored by the designer?
+- [ ] How are visual continuity and structural support validated separately?
+
+## O. WFC, Graph Grammar and procedural geometry working together
+
+**Why this matters:** The designer wants WFC to remain a principal research reference, while Graph Grammar/graph rewriting and procedural geometry are investigated as complementary methods. The goal is not to force one algorithm to solve every problem.
+
+- [ ] Which decisions belong to WFC domains and compatibility propagation?
+- [ ] What structures and relationships should be represented in graphs?
+- [ ] What should graph nodes, edges, labels and boundaries mean in Solve-Me?
+- [ ] Which graph rewrite rules preserve a valid structural interface?
+- [ ] How can graph rewriting recognize, expand, replace or branch structures?
+- [ ] Should rules be authored, learned from examples, or both?
+- [ ] How can WFC and graph rewriting exchange constraints without duplicating or contradicting them?
+- [ ] Which operations should bypass both methods and use direct geometry or deterministic rules?
+- [ ] How are rewrite cascades and constraint propagation bounded during interactive edits?
+- [ ] How are geometric intersections, invalid volumes and gameplay failures detected after a structurally valid rewrite?
+
+## P. Frequencies, branching and asset-independent combinations
+
+**Why this matters:** The designer wants to explore weighted combinations, structural branching and the ability to form combinations without requiring every result to be a pre-authored external asset. These capabilities must remain controllable and valid.
+
+- [ ] Where should frequencies or weights live: WFC patterns, graph rules, recipes, asset variants or a separate preference model?
+- [ ] Are frequencies learned from examples, authored by the designer, or both?
+- [ ] How do weights influence selection without overriding hard constraints or designer locks?
+- [ ] What does a branch mean structurally and geometrically?
+- [ ] How are branches created, merged, terminated and prevented from proliferating uncontrollably?
+- [ ] How can generated combinations be realized without a unique pre-made mesh for every result?
+- [ ] What reusable geometry operations and material rules are needed to support those combinations?
+- [ ] How are generated results cached, identified and edited later?
+
