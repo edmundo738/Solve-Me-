@@ -210,3 +210,24 @@ Work on one question or closely related group at a time. Prefer concrete example
 - [ ] What reusable geometry operations and material rules are needed to support those combinations?
 - [ ] How are generated results cached, identified and edited later?
 
+
+## Q. Irregular topology, flexible footprints and visual overhang
+
+**Why this matters:** The designer has now confirmed that the World Builder should use irregular/adaptive spatial organization and that assets/components must adapt to region shape and available space. Their visible geometry does not need to match the logical region exactly and may extend beyond it for aesthetic quality, continuity, fusion and transitions. The behavior is confirmed; the technical representation is not.
+
+- [ ] Which irregular topology best balances editing, region queries, shared boundaries, 3D extension and incremental updates?
+- [ ] Should regions be polygonal, triangular/quadrilateral, volumetric, hierarchical or represented by a hybrid?
+- [ ] How are region vertices, edges, faces and shared boundaries owned and updated?
+- [ ] How are irregular regions created, subdivided, merged, relaxed and serialized?
+- [ ] How does the system distinguish logical attachment/ownership from visual mesh bounds?
+- [ ] How are permitted overhang distances/shapes described per asset family without imposing one universal limit?
+- [ ] How are visual overhang, shared/fused boundaries, intentional intersections and forbidden collisions distinguished?
+- [ ] How can two surfaces merge without seams, duplicated internal faces, z-fighting or invalid normals?
+- [ ] How are material/UV continuity and collision generated across shared boundaries?
+- [ ] How are gameplay surfaces and navigation kept valid when visual geometry extends beyond logical regions?
+- [ ] How do connectors and transitions work along curved, irregular or non-planar boundaries?
+- [ ] How can local edits update shared geometry without rebuilding unaffected regions?
+- [ ] Which existing regular-grid utilities remain useful as secondary indices or compatibility tools?
+- [ ] What minimal vertical slice can prove the separation between topology, logical occupancy, visual geometry and collision?
+
+Do not answer these by choosing an algorithm based on familiarity. Compare concrete alternatives, build a small prototype and measure behavior.
