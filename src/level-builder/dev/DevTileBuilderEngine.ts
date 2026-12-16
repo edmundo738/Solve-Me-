@@ -58,6 +58,14 @@ import { planRoadAdaptation, isRoadManaged, isBridgeTile, type RoadKind } from '
 import { solveWfcRegion } from '../wfc/WfcSolver';
 import { createWindIslandLevelAsset } from './WindIslandMapBuilder';
 import {
+  canEraseInstance,
+  HistoryStack,
+  isCellLocked,
+  partitionLockedForClear,
+  reconcileInstances,
+  type RebuildDrop,
+} from './designerAuthority';
+import {
   isTerrainManaged,
   planTerrainAdaptation,
   precheckTerrainCandidate,
@@ -73,6 +81,8 @@ export interface DevBuilderHoverInfo {
   reasons: string[];
   checkedFaces: number;
   occupyingTileName: string | null;
+  /** MISSÃO AUTORIDADE — a peça sob o cursor está `locked`? */
+  locked: boolean;
 }
 
 export interface DevBuilderSnapshot {
@@ -108,6 +118,9 @@ export interface DevBuilderSnapshot {
   };
   benchmarkReport: RapierComparativeReport | null;
   benchmarkRunning: boolean;
+  /** MISSÃO AUTORIDADE — estados do histórico para a UI (Ctrl+Z / Ctrl+Shift+Z). */
+  undoAvailable: boolean;
+  redoAvailable: boolean;
   lastMessage: string | null;
 }
 
@@ -205,12 +218,17 @@ export class DevTileBuilderEngine {
   private buildPitch = 0.68;
   private buildDist = 26;
 
+  /** MISSÃO AUTORIDADE — histórico de desfazer/refazer + relatório da última reconstrução. */
+  private history = new HistoryStack(50);
+  private lastRebuildDrops: RebuildDrop[] = [];
+
   private hoverInfo: DevBuilderHoverInfo = {
     cell: null,
     canPlace: false,
     reasons: [],
     checkedFaces: 0,
     occupyingTileName: null,
+    locked: false,
   };
 
   private input: InputState = {
@@ -439,14 +457,16 @@ export class DevTileBuilderEngine {
     this.tileEntries.clear();
     this.occupancy.clear();
 
-    const validInstances: TileInstance[] = [];
-    for (const inst of this.asset.instances) {
-      const def = this.registry.get(inst.tileId);
-      if (!def) continue;
-      if (!this.occupancy.reserve(inst.instanceId, inst.anchorCell, def.footprint, inst.rotation)) {
-        continue;
-      }
-      validInstances.push(inst);
+    // MISSÃO AUTORIDADE — reconcileInstances devolve o relatório de descartes
+    // (id desconhecido / sobreposição) em vez de os engolir silenciosamente.
+    const { valid: validInstances, drops } = reconcileInstances(
+      this.asset.instances,
+      this.registry,
+      this.occupancy,
+    );
+    this.lastRebuildDrops = drops;
+    for (const inst of validInstances) {
+      const def = this.registry.get(inst.tileId)!;
       const built = this.getOrBuildTileGeometry(def);
       const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
       const mesh = new THREE.Mesh(built.geometry, mats);
@@ -718,17 +738,21 @@ export class DevTileBuilderEngine {
         rotation: p.rotation,
         variantId: 'base',
         locked: false,
-        origin: 'manual',
+        origin: 'wfc',
       };
       if (this.instantiateTileInstance(inst)) added += 1;
     }
+    // Conflitos = colisões com peças 🔒 que o clear preservou (autoridade do designer).
+    const conflicts = res.placements.length - added;
     // adaptação honesta (deve ser quase neutra: o WFC já garante os pares)
     this.adaptRoadNetwork();
     this.adaptTerrainNetwork();
     saveDevLevelToLocalStorage(this.asset);
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
-    this.lastMessage = `🎲 WFC · ${added} peças · seed ${seed} · ${res.stats.backtracks} retrocesso(s)`;
+    this.lastMessage = `🎲 WFC · ${added} peças · seed ${seed} · ${res.stats.backtracks} retrocesso(s)${
+      conflicts > 0 ? ` · ⚠ ${conflicts} conflito(s) com 🔒` : ''
+    }`;
     this.emitSnapshot(true);
     return { ok: true, added, seed, backtracks: res.stats.backtracks };
   }
@@ -821,6 +845,10 @@ export class DevTileBuilderEngine {
   private removeTileInstance(instanceId: string): boolean {
     const entry = this.tileEntries.get(instanceId);
     if (!entry) return false;
+    // MISSÃO AUTORIDADE — a adaptação nunca remove peças bloqueadas.
+    if (!canEraseInstance(this.asset.instances.find((t) => t.instanceId === instanceId)).ok) {
+      return false;
+    }
     this.tilesGroup.remove(entry.mesh);
     this.tileEntries.delete(instanceId);
     this.occupancy.release(instanceId);
@@ -1089,13 +1117,93 @@ export class DevTileBuilderEngine {
   }
 
   public clearAllTiles(): void {
+    // MISSÃO AUTORIDADE — limpar preserva as peças bloqueadas (e as células lockedCells).
+    if (this.asset.instances.length > 0) this.pushUndo();
+    const { keep } = partitionLockedForClear(this.asset.instances);
+    const lockedCells = [...this.asset.blueprint.lockedCells];
     this.asset = createEmptyLevelAsset(`dev_${Date.now()}`, 'Fase Dev Limpa');
+    this.asset.blueprint.lockedCells = lockedCells;
+    this.asset.instances = keep;
     this.rebuildWorldFromAsset();
     this.roadOriginId = null;
     this.clearRoadIndicators();
     this.clearTerrainIndicators();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = 'Grelha limpa. Escolhe uma peça e clica para construir!';
+    this.lastMessage =
+      keep.length > 0
+        ? `Grelha limpa · 🔒 ${keep.length} peça(s) bloqueada(s) mantida(s) — desfazer (Ctrl+Z) traz o resto`
+        : 'Grelha limpa. Escolhe uma peça e clica para construir!';
+    this.emitSnapshot(true);
+  }
+
+  // ─── MISSÃO AUTORIDADE — desfazer/refazer + bloqueio de peças ──────────────
+
+  private pushUndo(): void {
+    this.history.push(serializeLevelAsset(this.asset));
+  }
+
+  public undo(): void {
+    if (!this.ready) return;
+    const prev = this.history.undo(serializeLevelAsset(this.asset));
+    if (prev === null) {
+      this.lastMessage = 'Nada a desfazer';
+      this.emitSnapshot(true);
+      return;
+    }
+    this.restoreAsset(prev, '↩ Desfeito');
+  }
+
+  public redo(): void {
+    if (!this.ready) return;
+    const next = this.history.redo(serializeLevelAsset(this.asset));
+    if (next === null) {
+      this.lastMessage = 'Nada a refazer';
+      this.emitSnapshot(true);
+      return;
+    }
+    this.restoreAsset(next, '↪ Refeito');
+  }
+
+  private restoreAsset(json: string, label: string): void {
+    try {
+      this.asset = parseLevelAsset(json);
+      this.rebuildWorldFromAsset();
+      this.roadOriginId = null;
+      this.clearRoadIndicators();
+      this.clearTerrainIndicators();
+      saveDevLevelToLocalStorage(this.asset);
+      if (this.mode === 'play') this.spawnPlayerInWorld();
+      this.lastMessage = label;
+    } catch {
+      this.lastMessage = '⚠ Falha ao restaurar estado anterior';
+    }
+    this.emitSnapshot(true);
+  }
+
+  /** Bloqueia/desbloqueia a peça sob o cursor (tecla L / botão 🔒). */
+  public toggleLockAtHover(): void {
+    if (!this.ready || this.mode !== 'build') return;
+    const cell = this.hoverInfo.cell;
+    if (!cell) {
+      this.lastMessage = 'Sem célula sob o cursor para bloquear';
+      this.emitSnapshot(true);
+      return;
+    }
+    const occId = this.occupancy.getOccupantAt(cell);
+    if (!occId) {
+      this.lastMessage = 'Sem peça para bloquear nesta célula';
+      this.emitSnapshot(true);
+      return;
+    }
+    const inst = this.asset.instances.find((t) => t.instanceId === occId);
+    if (!inst) return;
+    const name = this.tileEntries.get(occId)?.def.name ?? occId;
+    inst.locked = !inst.locked;
+    saveDevLevelToLocalStorage(this.asset);
+    this.lastMessage = inst.locked
+      ? `🔒 ${name} bloqueada — não apaga (X), não adapta nem limpa; L desbloqueia`
+      : `🔓 ${name} desbloqueada`;
+    this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
 
@@ -1106,11 +1214,21 @@ export class DevTileBuilderEngine {
   public importJson(rawJson: string): { ok: boolean; error?: string } {
     try {
       const parsed = parseLevelAsset(rawJson);
+      const total = parsed.instances.length;
+      this.pushUndo();
       this.asset = parsed;
       this.rebuildWorldFromAsset();
       saveDevLevelToLocalStorage(this.asset);
       if (this.mode === 'play') this.spawnPlayerInWorld();
-      this.lastMessage = `JSON importado com sucesso (${parsed.instances.length} peças)`;
+      // MISSÃO AUTORIDADE — nunca descartar em silêncio: relatar o que não sobreviveu.
+      const drops = this.lastRebuildDrops;
+      this.lastMessage =
+        drops.length > 0
+          ? `JSON importado (${total - drops.length}/${total} peças) · ⚠ ${drops.length} descartada(s): ${drops
+              .slice(0, 3)
+              .map((d) => `${d.tileId}@(${d.cell.x},${d.cell.y},${d.cell.z})`)
+              .join(', ')}${drops.length > 3 ? '…' : ''}`
+          : `JSON importado com sucesso (${total} peças)`;
       this.emitSnapshot(true);
       return { ok: true };
     } catch (err) {
@@ -1247,6 +1365,7 @@ export class DevTileBuilderEngine {
         reasons: [],
         checkedFaces: 0,
         occupyingTileName: null,
+        locked: false,
       };
       return;
     }
@@ -1262,6 +1381,7 @@ export class DevTileBuilderEngine {
         reasons: ['Fora dos limites da grelha'],
         checkedFaces: 0,
         occupyingTileName: null,
+        locked: false,
       };
       return;
     }
@@ -1272,15 +1392,23 @@ export class DevTileBuilderEngine {
   private evaluateHoverAtCell(cell: GridOffset): void {
     const occId = this.occupancy.getOccupantAt(cell);
     const occName = occId ? this.tileEntries.get(occId)?.def.name ?? occId : null;
+    const occLocked = occId
+      ? this.asset.instances.find((t) => t.instanceId === occId)?.locked === true
+      : false;
 
     if (this.tool === 'erase') {
       this.ghostGroup.visible = false;
       this.hoverInfo = {
         cell,
-        canPlace: Boolean(occId),
-        reasons: occId ? [`Clique para remover ${occName}`] : ['Célula vazia'],
+        canPlace: Boolean(occId) && !occLocked,
+        reasons: !occId
+          ? ['Célula vazia']
+          : occLocked
+            ? [`🔒 ${occName} bloqueada — L para desbloquear`]
+            : [`Clique para remover ${occName}`],
         checkedFaces: 0,
         occupyingTileName: occName,
+        locked: occLocked,
       };
       this.emitSnapshot(false);
       return;
@@ -1324,11 +1452,14 @@ export class DevTileBuilderEngine {
         : this.strictConnectors
           ? check.canPlace
           : check.occupancyOk;
+    // MISSÃO AUTORIDADE — células bloqueadas (lockedCells) não aceitam construção.
+    const cellLocked = isCellLocked(this.asset.blueprint.lockedCells, cell);
+    const effAllowed = allowed && !cellLocked;
     const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
     this.ghostGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
     this.ghostGroup.visible = true;
     if (this.ghostMesh) {
-      this.ghostMesh.material = allowed ? this.ghostValidMat : this.ghostInvalidMat;
+      this.ghostMesh.material = effAllowed ? this.ghostValidMat : this.ghostInvalidMat;
       this.ghostMesh.rotation.y = quarterTurnToRadians(previewRotation);
     }
     // A caixa da footprint é filho do ghostGroup com offset LOCAL centralizado
@@ -1346,14 +1477,19 @@ export class DevTileBuilderEngine {
       this.ghostBox.position.set(centerLocal.x, fp.y * cs.y * 0.5, centerLocal.z);
     }
     this.ghostBox.rotation.y = quarterTurnToRadians(previewRotation);
-    (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(allowed ? 0x2ea06c : 0xd94436);
+    (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(effAllowed ? 0x2ea06c : 0xd94436);
 
     this.hoverInfo = {
       cell,
-      canPlace: allowed,
-      reasons: terrainGate.active && !terrainGate.ok ? [terrainGate.reason] : check.reasons,
+      canPlace: effAllowed,
+      reasons: cellLocked
+        ? ['🔒 Célula bloqueada (lockedCells)']
+        : terrainGate.active && !terrainGate.ok
+          ? [terrainGate.reason]
+          : check.reasons,
       checkedFaces: check.checkedFaces,
       occupyingTileName: occName,
+      locked: occLocked,
     };
     this.emitSnapshot(false);
   }
@@ -1367,6 +1503,13 @@ export class DevTileBuilderEngine {
     if (forceErase || this.tool === 'erase') {
       const occId = this.occupancy.getOccupantAt(cell);
       if (!occId) return;
+      const gate = canEraseInstance(this.asset.instances.find((t) => t.instanceId === occId));
+      if (!gate.ok) {
+        this.lastMessage = gate.reason ?? '🔒 Peça bloqueada';
+        this.emitSnapshot(true);
+        return;
+      }
+      this.pushUndo();
       const entry = this.tileEntries.get(occId);
       if (entry) {
         this.tilesGroup.remove(entry.mesh);
@@ -1385,6 +1528,13 @@ export class DevTileBuilderEngine {
       saveDevLevelToLocalStorage(this.asset);
       this.lastMessage = `Removida ${entry?.def.name ?? occId}`;
       this.evaluateHoverAtCell(cell);
+      this.emitSnapshot(true);
+      return;
+    }
+
+    // MISSÃO AUTORIDADE — lockedCells: o designer proibiu construção aqui.
+    if (isCellLocked(this.asset.blueprint.lockedCells, cell)) {
+      this.lastMessage = '🔒 Célula bloqueada (lockedCells) — não se constrói aqui';
       this.emitSnapshot(true);
       return;
     }
@@ -1436,6 +1586,7 @@ export class DevTileBuilderEngine {
       return;
     }
 
+    this.pushUndo();
     const instanceId = `tile_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
     this.occupancy.reserve(instanceId, cell, def.footprint, this.rotation);
     const inst: TileInstance = {
@@ -1671,6 +1822,8 @@ export class DevTileBuilderEngine {
       },
       benchmarkReport: this.benchmarkReport,
       benchmarkRunning: this.benchmarkRunning,
+      undoAvailable: this.history.canUndo,
+      redoAvailable: this.history.canRedo,
       lastMessage: this.lastMessage,
     });
   }

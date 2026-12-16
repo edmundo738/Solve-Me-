@@ -56,6 +56,8 @@ const INITIAL_SNAP: DevBuilderSnapshot = {
   tool: 'place',
   selectedTileId: 'grass_flat_1x1',
   rotation: 0,
+  undoAvailable: false,
+  redoAvailable: false,
   activeLayerY: 0,
   strictConnectors: true,
   autoRotate: true,
@@ -73,6 +75,7 @@ const INITIAL_SNAP: DevBuilderSnapshot = {
     reasons: [],
     checkedFaces: 0,
     occupyingTileName: null,
+    locked: false,
   },
   playState: {
     shape: 'sphere',
@@ -191,6 +194,16 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
         engine.setShape('triangle');
       } else if (e.code === 'Digit4') {
         engine.setShape('star');
+      } else if (e.code === 'KeyL') {
+        // MISSÃO AUTORIDADE — bloqueia/desbloqueia a peça sob o cursor
+        engine.toggleLockAtHover();
+      } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+        e.preventDefault();
+        if (e.shiftKey) engine.redo();
+        else engine.undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+        e.preventDefault();
+        engine.redo();
       }
       syncKeys();
     };
@@ -410,6 +423,32 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
           </button>
           <button
             type="button"
+            onClick={() => engineRef.current?.undo()}
+            disabled={!snap.undoAvailable}
+            className="flex items-center gap-1 rounded-xl border border-[#2A2018]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#221A14] hover:bg-[#EFE2CE] disabled:opacity-40"
+            title="Desfazer a última alteração (Ctrl+Z)"
+          >
+            ↩ Desfazer
+          </button>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.redo()}
+            disabled={!snap.redoAvailable}
+            className="flex items-center gap-1 rounded-xl border border-[#2A2018]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#221A14] hover:bg-[#EFE2CE] disabled:opacity-40"
+            title="Refazer (Ctrl+Shift+Z ou Ctrl+Y)"
+          >
+            ↪ Refazer
+          </button>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.toggleLockAtHover()}
+            className="rounded-xl border border-[#2A2018]/20 bg-[#2b2620] px-2.5 py-1.5 text-xs font-bold text-[#e2b464] hover:opacity-90"
+            title="Bloqueia/desbloqueia a peça sob o cursor (L): peças 🔒 não são apagadas, adaptadas nem limpas"
+          >
+            🔒
+          </button>
+          <button
+            type="button"
             onClick={handleExportJson}
             className="flex items-center gap-1 rounded-xl border border-[#2A2018]/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#221A14] hover:bg-[#EFE2CE]"
           >
@@ -602,7 +641,9 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
         <div className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-[#2A2018]/20 bg-[#221A14]/90 px-3.5 py-2 text-center text-xs text-[#FDF6EC] shadow-lg backdrop-blur">
           <div className="font-mono-tabular text-[11px] font-bold">
             Célula ({snap.hover.cell.x}, {snap.hover.cell.y}, {snap.hover.cell.z})
-            {snap.hover.occupyingTileName ? ` · Ocupada por ${snap.hover.occupyingTileName}` : ''}
+            {snap.hover.occupyingTileName
+              ? ` · ${snap.hover.locked ? '🔒 ' : ''}Ocupada por ${snap.hover.occupyingTileName}`
+              : ''}
           </div>
           {snap.tool === 'place' && (
             <div
@@ -618,6 +659,13 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
           {snap.lastMessage && (
             <div className="mt-0.5 text-[10px] text-[#D8CBB8]">{snap.lastMessage}</div>
           )}
+        </div>
+      )}
+
+      {/* Mensagem de estado sem hover (desfazer, bloqueio, limpar…) */}
+      {snap.mode === 'build' && snap.lastMessage && !snap.hover.cell && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-[#2A2018]/20 bg-[#221A14]/90 px-3.5 py-2 text-center text-xs text-[#FDF6EC] shadow-lg backdrop-blur">
+          {snap.lastMessage}
         </div>
       )}
 
