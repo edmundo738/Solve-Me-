@@ -97,6 +97,12 @@ The designer confirmed that the builder must infer potential structural relation
 The research direction is to investigate WFC as a principal constraint/pattern reference alongside Graph Grammar and graph rewriting for structural recognition, substitution and branching, with procedural geometry and validation supporting them. This is a cooperative research direction, not a finalized architecture. See [Checkpoint CP-0003](checkpoints/CP-0003-adaptive-terrain-and-hybrid-research.md), the expanded [vision](00-VISION-AND-REQUIREMENTS.md), [studies](01-STUDIES-AND-REFERENCES.md) and [open questions](02-OPEN-QUESTIONS.md).
 
 
+## Latest interaction and spatial-construction clarification — 16 December 2026
+
+Checkpoint CP-0005 now records a refined empty-space policy: contextual inference is useful but weaker; explicit designer protection is a strong authority signal; the preferred behavior combines both, preserving empty space by default and treating uncertain inference as a hypothesis.
+
+It also records the designer's play-session observations of Townscaper: intent-driven face/placement interaction, irregular spatial organization, context-sensitive structural roles, composition-level connections, generated secondary details, and continuous but bounded adaptation. These observations guide further research; they do not approve Townscaper's exact implementation or a fixed grid/neighbor model. See [Checkpoint CP-0005](checkpoints/CP-0005-hybrid-adaptive-construction.md), especially §§11–12.
+
 ## Latest research addition — Townscaper
 
 [Checkpoint CP-0004](checkpoints/CP-0004-townscaper-transitions-and-topology.md) records a new study of the Townscaper development process: deliberate transitions, the evolution from Brick Block through Bad North and Night Call, irregular quadrilateral topology, structural selection before decoration, edit-triggered re-evaluation, special recipes, and the separation of visual connectivity from gameplay navigability. These are research findings and candidate lessons, not approved Solve-Me architecture. See [Studies and references](01-STUDIES-AND-REFERENCES.md).
