@@ -88,3 +88,9 @@ Each checkpoint records:
 - next investigation step.
 
 Documentation is kept on the separate `docs/world-builder-research` branch. This branch is not the game's main implementation branch.
+
+## Latest design clarification — 16 December 2026
+
+The designer confirmed that the builder must infer potential structural relationships before assets physically touch, using position, orientation, geometry and context as evidence. The builder should adapt terrain borders and irregularities as the designer places or moves pieces; create coherent layered terrain (for example grass, soil and rock); and form context-sensitive material transitions. Floating landforms and construction over larger terrain foundations are both important use cases.
+
+The research direction is to investigate WFC as a principal constraint/pattern reference alongside Graph Grammar and graph rewriting for structural recognition, substitution and branching, with procedural geometry and validation supporting them. This is a cooperative research direction, not a finalized architecture. See [Checkpoint CP-0003](checkpoints/CP-0003-adaptive-terrain-and-hybrid-research.md), the expanded [vision](00-VISION-AND-REQUIREMENTS.md), [studies](01-STUDIES-AND-REFERENCES.md) and [open questions](02-OPEN-QUESTIONS.md).
