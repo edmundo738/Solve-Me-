@@ -138,3 +138,81 @@ Priority and safeguards:
 4. If intent is ambiguous or the change would be consequential, prepare a possibility or request designer input rather than committing a destructive change.
 
 The system must distinguish an intentional opening from unresolved/unclaimed space. How that intent is represented (explicit empty-space marker, protected region, contextual inference, or a combination) remains an implementation question.
+
+
+## 11. Empty-space intent: contextual inference plus explicit protection
+
+**CONFIRMED BY DESIGNER — 16 December 2026**
+
+The designer prefers a combined approach, but not an equal-weight or inference-only version of it:
+
+- **Explicit protection is a strong authority signal.** The designer must be able to mark an opening, empty region or spatial boundary as intentional and protected. The builder must respect that decision.
+- **Contextual inference remains useful, but is the weakest signal.** The system should study geometry, placement history, surrounding composition and interaction patterns to estimate whether an empty area is intentional or simply unresolved. This inference must not be treated as certainty and must not silently override stronger designer intent.
+- **The combined approach is preferred.** The system should infer where possible and allow explicit protection at any time. Explicit designer marking can correct, strengthen or override the system's interpretation.
+
+This refines §10: preserving empty space remains the default, while the system prepares possible connections. An inferred intention is a hypothesis; an explicit protection is a designer decision. If confidence is low or an automatic change would be consequential, preserve the current space and expose a proposal rather than filling or connecting it.
+
+## 12. Townscaper as a reference for intuitive, context-aware construction
+
+**DESIGNER-REPORTED OBSERVATIONS — 16 December 2026; further source study required**
+
+After playing Townscaper, the designer identified several behaviors that are highly relevant to Solve-Me. These are observations from the designer's play session, not yet an independent technical analysis of the game's source or a specification to copy.
+
+### 12.1 The designer expresses intent; the system resolves the construction
+
+The interaction should remain simple and immediate. A placement or click should communicate a spatial intention, while the builder determines a coherent structural and geometric result. The designer should not need to manually place every border, corner, support, stair, pillar, window or decorative detail.
+
+Examples described:
+- placing another land/terrain element can cause the surrounding composition to connect or reshape;
+- selecting a side face can request lateral extension or a side-oriented structure;
+- selecting an upper face can request vertical growth;
+- selecting a face on a building or pier can produce a context-sensitive continuation, such as another building level, a support, a stair or an extension;
+- the same gesture may produce different results according to the selected face, orientation, surrounding space and existing composition.
+
+These are examples of intent interpretation, not fixed one-click recipes.
+
+### 12.2 Spatial organization should not be reduced to a uniform square tile grid
+
+The designer described a spatial field whose cells/regions can vary in shape and spacing: more regular near a central area and increasingly irregular or differently sized toward the boundary. Neighbor relationships may include diagonal and corner relationships, not only four edge-adjacent directions.
+
+The visible pieces may overlap or extend beyond an underlying placement region, helping separate the logical placement structure from the final rendered geometry. The designer wants us to investigate irregular topology, vertices, faces, shared geometry and composition-level surface generation rather than assume every visible piece is a literal cube or a fixed square tile.
+
+No exact grid, eight-neighbor rule, mesh representation, triangulation or relaxation method is approved by this observation. The key requirement is spatial flexibility and coherent results, not reproducing Townscaper's internals.
+
+### 12.3 Context-sensitive structural roles and relationships
+
+A spatial element may acquire a different role according to its context and relationship to other elements. Examples from the play session include isolated pier-like structures, connected piers, bridges between separated structures, supports, courtyards, buildings and vertical extensions.
+
+The builder should recognize possible relationships before direct contact where appropriate. It should not connect every nearby element automatically: distance, alignment, orientation, height, semantic role, available space and designer intent must be considered together. A close placement may do nothing, while a placement in a meaningful intermediate position may create a bridge or another connection.
+
+### 12.4 Structure first, then coherent detail that can adapt
+
+The designer especially valued how structural changes can trigger secondary detail: railings/parapets, stairs, pillars, windows, chairs, trees, birds and other contextual elements. These details are generated by the system rather than manually placed one by one.
+
+A useful research direction is to distinguish:
+1. primary structure and spatial topology;
+2. structural support and access;
+3. boundaries and transitions;
+4. secondary architectural or natural details;
+5. visual variation and material treatment.
+
+These layers should respond to edits. If a building grows, reaches an edge, changes role or becomes connected to another structure, the builder may replace, relocate, resize or remove generated details so they remain coherent. Generated detail must not become an obstacle to editing or override protected designer work.
+
+### 12.5 Continuous adaptation, with limits and reversibility
+
+The designer values seeing the composition update while building. The builder should re-evaluate the affected composition when the designer adds, removes or extends elements, while avoiding unnecessary whole-world regeneration. The reference also has limits: not every face or location accepts every action, and continued growth can change the resulting structure in ways the designer may not have intended.
+
+Solve-Me should therefore investigate:
+- contextual eligibility for each action;
+- bounded growth and composition limits;
+- preservation of deliberate placements;
+- controlled replacement of generated details;
+- preview, undo/redo and clear feedback when an action is unavailable or changes the structure substantially.
+
+### 12.6 Design principle extracted
+
+**The designer makes a small number of meaningful spatial decisions; the builder supplies the coherent construction work around them.**
+
+The system should feel helpful and expressive rather than intrusive. It should offer structure, connections, transitions and details that make the designer want to continue building, while preserving the ability to redirect, protect or manually redesign the result.
+
+This is a design direction to investigate, not approval to copy Townscaper's code, assets, exact topology or algorithms.
