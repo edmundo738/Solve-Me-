@@ -1,85 +1,144 @@
-# Questões em aberto — World Builder
+# Open Questions — Solve-Me World Builder
 
-Esta lista evita que hipóteses sejam confundidas com decisões. As perguntas devem ser trabalhadas progressivamente, uma de cada vez, com exemplos concretos.
+**Purpose:** track unresolved design and engineering questions for the modular world/level construction system.  
+**Audience:** designer, programmers, technical artists, QA and AI agents.  
+**Status:** none of the questions below should be treated as an approved implementation decision.
 
-## A. Modelo espacial e unidades
+## How to use this document
 
-- [ ] Qual é a unidade espacial base: grelha regular, grelha de ocupação, coordenadas livres, ou sistema híbrido?
-- [ ] Como representar peças com dimensões e footprints diferentes?
-- [ ] Existem níveis separados para macroestrutura e microdetalhe?
-- [ ] Como representar altura, inclinação, volume, espessura e superfícies curvas?
-- [ ] Que relações espaciais contam: contacto, proximidade, alinhamento, sobreposição, contenção, visibilidade?
+Solve-Me needs a builder that combines manually placed pieces with procedural adaptation. The system should recognize spatial relationships, produce coherent transitions where appropriate, preserve intentional gaps and islands where appropriate, and respect the designer's locked choices.
 
-## B. Assets e dados locais
+The questions are grouped by problem area. They should be answered gradually through examples, reference study and test scenarios—not all at once. When a question is answered, move the decision and its rationale into the vision document and record the change in a checkpoint.
 
-- [ ] Que informação mínima cada asset expõe ao sistema central?
-- [ ] Como representar conectores, bordas, portas, sockets e zonas de transição?
-- [ ] Como declarar variantes e condições de uso?
-- [ ] Como manter assets leves em runtime sem sacrificar qualidade visual?
-- [ ] Como separar geometria, material, metadados e regras?
+## A. Spatial representation and scale
 
-## C. Conectividade e transições
+**Why this matters:** The builder must know where pieces are, what space they occupy and how they relate. A regular grid may be useful for some operations, but the designer has not approved a voxel or square-grid architecture. The game also needs irregular terrain, curves and pieces of different sizes.
 
-- [ ] Como duas estradas se encontram perpendicularmente?
-- [ ] Quais são as peças de cruzamento, T-junction, curva, cotovelo e terminação?
-- [ ] Quando a diferença de largura exige uma transição?
-- [ ] Como adaptar uma estrada a uma peça maior ou a um espaço irregular?
-- [ ] Como gerar vértices, cantos e junções sem costuras ou sobreposições?
-- [ ] Os conectores são explícitos, inferidos pela geometria, ou uma combinação?
-- [ ] Como distinguir ligação visual de ligação estrutural/jogável?
+- [ ] What spatial representation should the system use: regular grid, occupancy grid, free coordinates, geometric regions or a hybrid?
+- [ ] If a grid is used internally, must the visible construction follow that grid?
+- [ ] How are pieces with different dimensions and footprints represented?
+- [ ] Are there distinct levels of representation for large-scale layout and small surface details?
+- [ ] How are height, slope, volume, thickness, curvature and overhang represented?
+- [ ] Which spatial relationships matter: contact, proximity, alignment, overlap, containment, visibility or shared boundary?
+- [ ] How are tolerances and near-misses handled?
 
-## D. Regiões, proximidade e preenchimento
+## B. Asset identity and local metadata
 
-- [ ] Quando peças sem contacto direto pertencem à mesma composição?
-- [ ] Como definir raio de influência ou critérios de proximidade?
-- [ ] Quando preencher um espaço entre peças e quando preservar um vazio?
-- [ ] Como reconhecer configurações em L, S, anéis, ilhas e recortes?
-- [ ] Como impedir que a adaptação crie pontes ou ligações não desejadas?
+**Why this matters:** The designer wants a central coordinator, but does not want assets to be anonymous meshes. Each piece should expose lightweight information about what it is and how it can participate in a composition.
 
-## E. Camadas e composição de terreno
+- [ ] What is the minimum information every asset must expose?
+- [ ] Which properties are family-specific?
+- [ ] How are connectors, boundaries, ports, sockets and transition zones described?
+- [ ] How are variants and their conditions represented?
+- [ ] How are visual mesh/material data separated from construction metadata?
+- [ ] Which local behaviors are cheap enough to evaluate at runtime?
+- [ ] How can the system avoid duplicating global reasoning inside every asset?
 
-- [ ] Como representar superfície, subcamadas e substrato?
-- [ ] As camadas são volumes, módulos, materiais, malhas ou abstrações?
-- [ ] Como garantir continuidade entre relva, terra, pedra e outros materiais?
-- [ ] Como lidar com bordas externas, penhascos, margens e transições de altura?
-- [ ] Que elementos são estruturais e quais são apenas visuais?
+## C. Connectors, roads and junctions
 
-## F. WFC e outras técnicas
+**Why this matters:** The designer specifically raised the case of two roads meeting perpendicularly, and asked how the system should decide whether to connect them, create a curve or junction, adapt a larger piece, and generate corners or vertices. This is a major design topic, not a detail already solved.
 
-- [ ] Onde WFC é realmente útil e onde seria uma ferramenta inadequada?
-- [ ] Precisamos de solver hierárquico ou de mais de um mecanismo especializado?
-- [ ] Como tratar regras probabilísticas sem tornar o resultado incoerente?
-- [ ] Como preservar soluções já aceites pelo designer?
-- [ ] Como evitar contradições e como explicar falhas?
-- [ ] Como implementar receitas/padrões compostos sem criar regras opacas?
+- [ ] What exactly counts as a road connection: touching geometry, matching connector data, shared navigation continuity or a combination?
+- [ ] What should happen when two roads meet at 90 degrees?
+- [ ] What are the intended behaviors for straight continuation, corner, T-junction, four-way crossing, branch and dead end?
+- [ ] Can a road meet another road at angles other than 90 degrees?
+- [ ] How should a narrow road connect to a much wider platform or terrain piece?
+- [ ] When should the system select a transition asset versus adapt geometry?
+- [ ] How are corner shapes, vertices and intersection surfaces generated?
+- [ ] How are seams, overlaps, gaps, abrupt walls and texture discontinuities prevented?
+- [ ] Are visual connection and gameplay/navigation connection separate properties?
 
-## G. Edição e autoridade do designer
+## D. Proximity, regions and empty spaces
 
-- [ ] Quais são os níveis de bloqueio: peça, propriedade, região, camada?
-- [ ] Como funciona substituir uma proposta por outra?
-- [ ] Como o redesenho manual comunica alterações ao sistema?
-- [ ] Como mostrar previews e consequências antes de confirmar?
-- [ ] Como desfazer/refazer operações e recuperar estados?
-- [ ] Como apresentar conflitos e alternativas?
+**Why this matters:** The designer wants the system to recognize spatial arrangements even when pieces do not physically touch. Four grass pieces at the corners of an area are the example already discussed. The system must not assume that nearby means connected, nor that non-touching means unrelated.
 
-## H. Runtime, desempenho e validação
+- [ ] What makes separate pieces part of the same composition?
+- [ ] Is proximity measured by distance, geometric influence, region membership, designer grouping or a combination?
+- [ ] How does the system decide whether to preserve an empty region, partially connect pieces or fill the gap?
+- [ ] How can it recognize L-shaped, S-shaped, ring-like, island and cut-out arrangements?
+- [ ] How can it avoid creating an unwanted bridge or connection?
+- [ ] Can the designer explicitly request a fill, preserve a void or keep pieces independent?
 
-- [ ] Que trabalho acontece no editor e que trabalho acontece durante o jogo?
-- [ ] Que eventos/ticks desencadeiam atualização?
-- [ ] Como limitar a região de propagação?
-- [ ] Como medir CPU, memória, draw calls e custo de geração de geometria?
-- [ ] Como validar caminhos, saltos, colisões e acessibilidade?
-- [ ] Como garantir que otimizações não mudam a intenção visual?
+## E. Terrain layers and material transitions
 
-## I. Método e entregáveis
+**Why this matters:** The designer described a grass terrain composition that may include a grass surface, soil beneath it and rocky substrate below. The concern is not merely placing a green cube; it is creating a convincing, well-finished composition with coherent borders and transitions.
 
-- [ ] Criar catálogo de famílias de peças.
-- [ ] Criar glossário de conectores e tipos de junção.
-- [ ] Construir biblioteca de casos de teste visuais e estruturais.
-- [ ] Definir formato de regras e receitas.
-- [ ] Definir critérios de aceitação por sistema.
-- [ ] Só então propor arquitetura e implementação incremental.
+- [ ] Are layers represented as separate meshes, generated geometry, material regions, modules, volumes or another structure?
+- [ ] Which layers are structural and which are visual?
+- [ ] How do grass, soil and rock meet across neighboring pieces?
+- [ ] How are outer edges, cliffs, banks, overhangs and changes in height handled?
+- [ ] How can layered terrain remain coherent without making every asset unnecessarily heavy?
+- [ ] How do the rules differ for natural terrain and deliberately fantastical platforms?
 
-## Regra de prioridade
+## F. WFC and alternative techniques
 
-Não tentar responder tudo de uma vez. Escolher a pergunta que desbloqueia mais entendimento, estudar exemplos e atualizar o checkpoint antes de avançar.
+**Why this matters:** WFC is being studied because it can select compatible patterns under constraints. But Solve-Me also needs interactive editing, spatial reasoning, geometric transitions, designer authority and gameplay validation. It is not yet known which of these concerns WFC should handle, or whether it should be used at all in some areas.
+
+- [ ] Which specific problems are well suited to WFC?
+- [ ] Which problems require geometry, graph, region, proximity or rule-based methods instead?
+- [ ] Is a hierarchical solver useful, or would separate specialized systems be clearer?
+- [ ] How should probabilities influence variation without undermining hard constraints?
+- [ ] How can a solver preserve choices that the designer has already accepted?
+- [ ] How should contradictions be detected, explained and recovered from?
+- [ ] How can special recipes be represented transparently?
+- [ ] What evidence would justify choosing WFC over a simpler deterministic rule system?
+
+## G. Designer control and editing workflow
+
+**Why this matters:** The builder must be an assistant, not an authority that overwrites the designer. The designer explicitly wants to replace proposed configurations, lock pieces/regions and redraw manually.
+
+- [ ] What can be locked: an entire piece, a property, a layer, a connector, a region or a combination?
+- [ ] How does the designer choose among alternative configurations?
+- [ ] How does a manual geometry edit update the construction rules and metadata?
+- [ ] Should the system preview a proposed adaptation before applying it?
+- [ ] How are undo, redo and restoration handled?
+- [ ] How are conflicts and alternative solutions displayed?
+- [ ] How can the designer distinguish automatic, suggested and manually authored elements?
+
+## H. Incremental updates and conflict handling
+
+**Why this matters:** The agreed behavior is to re-evaluate the neighborhood first and expand to larger regions only when necessary. The system should preserve valid existing work and attempt automatic resolution before asking the designer.
+
+- [ ] How is the initial affected neighborhood identified?
+- [ ] What condition causes the analysis region to expand?
+- [ ] How is expansion bounded to avoid expensive whole-level recomputation?
+- [ ] How are unaffected and already-valid elements preserved?
+- [ ] How does the system prioritize alternatives when several solutions are possible?
+- [ ] What diagnostic information is needed when no solution exists?
+- [ ] Can the system propose a small set of meaningful alternatives rather than a single opaque failure?
+
+## I. Runtime, editor, performance and gameplay validation
+
+**Why this matters:** The builder must eventually work within the game's performance budget and produce levels that are not only visually coherent but also playable. The project has previously identified modest target hardware, including an Intel UHD 620-class integrated GPU and 12 GB RAM; actual budgets must be measured rather than guessed.
+
+- [ ] Which operations belong in the editor and which, if any, must run during gameplay?
+- [ ] What events or update steps trigger recomputation?
+- [ ] How are CPU, memory, GPU, draw calls and generated geometry measured?
+- [ ] How are platform-gameplay requirements validated: collision, reachable surfaces, gaps, jumps and routes?
+- [ ] How is visual adaptation checked independently from gameplay connectivity?
+- [ ] What performance is required for small edits and large regions?
+- [ ] What happens when a proposed adaptation exceeds a time or resource budget?
+
+## J. Implementation independence and project reboots
+
+**Why this matters:** The designer explicitly stated that Solve-Me may undergo multiple reboots, remakes, deletions and restarts until the project is on the right path. Existing code must not be defended merely because it exists.
+
+- [ ] What objective evidence shows that an existing subsystem meets or fails the approved requirements?
+- [ ] What should be reused, refactored, replaced or discarded?
+- [ ] What dependencies and data must be preserved before a reboot?
+- [ ] What acceptance tests must a replacement pass?
+- [ ] How do we avoid both extremes: preserving weak code out of attachment, and deleting useful work without analysis?
+
+## K. Process and deliverables
+
+- [ ] Create a catalogue of asset families and their intended roles.
+- [ ] Create a connector and junction glossary with diagrams and examples.
+- [ ] Build a library of visual, spatial and gameplay test cases.
+- [ ] Define a transparent rule/recipe format.
+- [ ] Define acceptance criteria for each subsystem.
+- [ ] Keep decisions, hypotheses, rejected approaches and evidence traceable.
+- [ ] Only then approve architecture and implementation steps.
+
+## Priority rule
+
+Work on one question or closely related group at a time. Prefer concrete examples and visual references. Do not ask the designer to answer questions already resolved in the decision record. If new evidence requires revisiting a previous decision, explain what changed and why.
