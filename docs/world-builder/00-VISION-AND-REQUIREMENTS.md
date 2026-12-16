@@ -386,3 +386,20 @@ The designer specifically wants to investigate how combinations can have frequen
 - How branches are created, limited, merged and validated.
 - How large terrain foundations expose suitable surfaces for construction above them.
 - Performance and update scope for large open areas.
+
+
+## 19. Irregular adaptive spatial organization and flexible asset geometry
+
+**CONFIRMED BY DESIGNER — 17 December 2026**
+
+The World Builder must support an irregular, adaptive spatial grid/topology. Regions need not be equal squares or cubes and may vary in shape, dimensions, spacing, orientation and local density. A composition may be more regular in one area and more irregular near its boundaries. The exact topology and algorithm remain open; do not assume a fixed Cartesian grid, six-neighbor model, triangulation or a particular mesh technique.
+
+The logical spatial region used to organize or attach an asset is not required to match the visible geometry of that asset. Components must adapt to the region's shape and available space, but may extend beyond its logical boundary when this improves aesthetics, silhouette, continuity, merging, connections or transitions.
+
+This flexibility must be controlled. The system must distinguish logical ownership, visual bounds, permitted overhang, shared/fused boundaries, intentional intersections, structural validity, collision and gameplay connectivity. A visual overhang must not silently overwrite another region, connect deliberately separated structures, deform protected designer work or create invalid collision.
+
+Assets should expose only the metadata and capabilities needed to adapt their shape, scale, orientation, boundaries, transitions and permitted overlap to context. Avoid a universal schema full of unused flags. A family may generate multiple contextual geometries rather than requiring a unique pre-authored mesh for every composition.
+
+The builder must reason about regions and compositions, including shared boundaries, corners, junctions, surface fusion, layered terrain, openings and non-planar transitions. Visual continuity does not automatically imply shared logical ownership or gameplay connectivity.
+
+See [CP-0006](checkpoints/CP-0006-irregular-adaptive-spatial-grid.md). This is a confirmed behavioral direction, not approval of a specific implementation architecture.
