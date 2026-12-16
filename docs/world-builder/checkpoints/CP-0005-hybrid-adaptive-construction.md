@@ -118,3 +118,23 @@ A candidate pipeline is: **designer action → intent → spatial analysis → c
 - Re-audit the current implementation and branch heads before coding.
 - Preserve useful existing behavior only when it passes the new requirements and regression tests.
 - No implementation or test result should be claimed without actual execution evidence.
+
+
+## 10. Confirmed behavior: preserve empty space and prepare connections
+
+**CONFIRMED BY DESIGNER — 16 December 2026**
+
+When several terrain pieces surround an unoccupied area, the default behavior is to **preserve the empty space while recognizing and preparing possible connections**. Empty space is not automatically an error, a missing tile or a gap that must be filled.
+
+Two additional behaviors are valid, but must not override that default:
+
+- **Contextual interpretation:** analyze the surrounding composition and, under appropriate rules, decide whether the opening should remain or whether filling it is a coherent possibility.
+- **Continuous-surface construction:** create a continuous surface through the opening when the rules, context and designer intent justify it.
+
+Priority and safeguards:
+1. Preserve the opening and keep connection possibilities available by default.
+2. Contextual analysis may identify a suitable alternative, but must not silently convert every opening into continuous terrain.
+3. Filling/connecting is subordinate to intentional empty space and protected designer decisions.
+4. If intent is ambiguous or the change would be consequential, prepare a possibility or request designer input rather than committing a destructive change.
+
+The system must distinguish an intentional opening from unresolved/unclaimed space. How that intent is represented (explicit empty-space marker, protected region, contextual inference, or a combination) remains an implementation question.
