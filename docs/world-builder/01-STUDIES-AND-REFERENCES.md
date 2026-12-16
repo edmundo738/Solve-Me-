@@ -394,3 +394,40 @@ These are candidate principles. Solve-Me still needs to define what counts as a 
 - **Other projects discussed:** Brick Block, Bad North and Night Call.
 - **Evidence:** transcript supplied in the conversation; timestamps are retained in the source material above (not reproduced line-by-line here).
 - **Status for Solve-Me:** research reference only; no algorithm or grid representation has been approved.
+
+
+## 11. Irregular topology, adaptive regions and geometry beyond logical footprints
+
+**DESIGNER-CONFIRMED REQUIREMENT; technical methods remain candidates**
+
+The designer confirmed that Solve-Me should investigate an irregular adaptive spatial organization inspired by the observed Townscaper experience and the previously studied code/research. The important transferable idea is not a particular internal grid, but the separation between the spatial organization used to place/reason about structures and the final geometry shown to the player.
+
+### Requirement extracted for Solve-Me
+
+- Regions may differ in shape, size, proportions, spacing and subdivision.
+- A more regular center and more irregular outer boundary may coexist.
+- Neighborhood can include shared edges, vertices, corners, proximity and composition-level relationships; fixed four/six-neighbor adjacency is not assumed sufficient.
+- An asset's logical region/attachment need not equal its rendered mesh bounds.
+- Visible geometry may extend beyond a logical region in a controlled way to improve silhouette, surface continuity, merging, connections and transitions.
+- Assets/components should adapt to local region geometry and available space rather than being forced into identical cell footprints.
+- Overlap must be classified: permitted overhang, shared/fused boundary, intentional intersection, ownership conflict or forbidden collision.
+- Visual fusion, logical ownership, structural support, collision and gameplay connectivity must be validated separately.
+
+### Candidate methods to compare, not prematurely select
+
+- irregular polygonal region graphs;
+- shared-vertex/shared-edge topology;
+- adaptive triangle/quad meshes;
+- triangulation and quadrangulation;
+- subdivision and vertex relaxation;
+- hierarchical spatial partitions;
+- volumetric or layered representations;
+- hybrid topology plus spatial indexing.
+
+These methods have different trade-offs. For example, a mesh can represent a continuous surface but may complicate local edits and ownership; a region graph can represent semantic relationships but does not itself generate smooth geometry; a spatial index accelerates queries but is not the topology; WFC can select compatible patterns but does not automatically solve arbitrary geometric fusion or gameplay collision.
+
+### Research integrity
+
+The designer's Townscaper observations are experiential observations, not proof of Townscaper's exact source implementation. Earlier research notes may discuss techniques used in studied projects, but they do not establish that the same method is best for Solve-Me. Do not copy code/assets or assume that one algorithm solves topology, geometry, designer intent and gameplay together.
+
+See [CP-0006](checkpoints/CP-0006-irregular-adaptive-spatial-grid.md).
