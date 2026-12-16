@@ -1,207 +1,300 @@
-# Visão e requisitos iniciais — Solve-Me World Builder
+# Solve-Me World Builder — Vision, Requirements and Design Rationale
 
-**Versão:** 0.1 — 16-12-2026  
-**Estado:** documento de trabalho; sujeito a revisão pelo designer.  
-**Âmbito:** visão do sistema de construção modular, composição espacial e adaptação procedural. Não especifica ainda a implementação.
+**Version:** 0.2  
+**Last updated:** 16 December 2026  
+**Status:** living design document; not a final technical specification.  
+**Intended readers:** designer, gameplay programmers, tools programmers, technical artists, QA and AI agents.
 
 ---
 
-## 1. Objetivo do projeto
+## 1. Project context: what are we trying to build?
 
-Criar para Solve-Me um sistema de construção de mundos/níveis 3D baseado em peças, módulos e regras de composição. O sistema deve permitir ao designer construir livremente e, ao mesmo tempo, ajudar a adaptar, conectar, preencher e refinar as peças para produzir ambientes visualmente coerentes, interessantes e jogáveis.
+Solve-Me is a 3D platform/adventure game project whose levels are expected to combine different kinds of spaces and structures: natural terrain, grass, soil and rock; roads and paths; platforms; floating or otherwise fantastical structures; and compositions that serve exploration, movement and puzzles.
 
-Não se pretende um gerador que simplesmente distribui tiles aleatórios. Pretende-se um **construtor procedural assistido e orientado por regras**, capaz de compreender a configuração espacial de uma construção e responder às alterações do designer.
+The designer wants a level-construction system that supports expressive manual building while helping the designer create coherent results. The system should understand enough about the pieces and their spatial relationships to propose or produce suitable connections, transitions, variants and local adaptations.
 
-A identidade visual e a propriedade intelectual devem ser próprias de Solve-Me. Referências existentes servem para estudar princípios e soluções, não para copiar literalmente a sua estética, grelha ou comportamento.
+This work is about the **world/level builder**, not a commitment to the current level format, current art assets, current physics implementation or current procedural-generation code. Those may change if they do not serve the intended result.
 
-## 2. Princípios confirmados pelo designer
+The central design challenge is to combine:
+- artistic control and deliberate manual placement;
+- reusable pieces with well-defined identities and local properties;
+- global coordination of composition rules;
+- automatic adaptation of neighboring and nearby elements;
+- visual quality and, where applicable, structural and gameplay validity;
+- responsive editing without uncontrolled recomputation.
 
-### 2.1 Comportamento adaptativo é o dominante
+The target is not a generic random tile generator. It is a rule-driven, designer-guided construction system.
 
-O comportamento geral aproxima-se da opção C discutida:
+## 2. Desired behavior: adaptive composition is the default
 
-- o sistema reconhece a configuração espacial e as relações entre peças;
-- pode criar transições, ligações, preenchimentos, recortes, curvas, ilhas ou separações;
-- não obriga todas as peças a ficarem unidas;
-- a continuidade total e a independência absoluta são comportamentos especiais, usados em situações controladas;
-- o resultado deve seguir regras coerentes e a intenção de construção.
+**CONFIRMED BY DESIGNER**
 
-A, B e C são aqui nomes das opções de uma conversa, não nomes finais de modos ou algoritmos.
+The designer considered three broad behaviors for how pieces should relate:
 
-### 2.2 O designer mantém a autoridade
+- **Independent behavior:** pieces remain separate unless an explicit relationship or rule connects them.
+- **Continuous behavior:** the system fills or bridges spaces to create a connected surface or structure.
+- **Adaptive behavior:** the system interprets the overall spatial arrangement and decides, according to rules and designer intent, whether pieces should connect, transition, remain separate, form islands, create cut-outs or produce another coherent composition.
 
-O sistema pode propor e adaptar, mas respeita as decisões explícitas do designer.
+The third behavior is the dominant direction. The first two remain useful as controlled cases, not as the default for every placement.
 
-A interação deverá permitir, conforme a situação:
-- substituir uma configuração sugerida;
-- bloquear uma peça ou região;
-- redesenhar ou modificar manualmente;
-- deixar o sistema adaptar os elementos que não estão protegidos.
+### Example: four grass pieces around an empty area
 
-Uma decisão bloqueada não deve ser silenciosamente alterada por uma atualização procedural.
+Imagine the designer places four grass pieces near the four corners of a roughly square region. The pieces do not physically touch. A simplistic adjacency-only system would treat them as unrelated because no edge-to-edge contact exists. A forced-continuity system would always fill the entire middle.
 
-### 2.3 Atualização incremental com expansão adaptativa
+Neither behavior captures the desired flexibility. The intended system should be able to recognize the broader spatial arrangement and, according to rules and context, consider possibilities such as:
+- keeping four separate grass islands;
+- creating partial or complete connections;
+- adding intermediate modules or transition pieces;
+- producing an irregular continuous region;
+- preserving an intentional opening or empty area.
 
-Quando uma peça é colocada, removida ou modificada:
-1. o sistema começa por analisar a vizinhança afetada;
-2. reavalia as possibilidades locais;
-3. se a solução local não for suficiente, expande a análise para regiões maiores;
-4. procura preservar as configurações existentes que continuam válidas;
-5. altera apenas o necessário, respeitando os bloqueios do designer.
+Which result is correct is not yet specified. The confirmed requirement is that the system must not assume either “no contact means no relationship” or “nearby pieces must always be joined.” The criteria for proximity, region recognition and fill behavior remain open.
 
-Recalcular uma região não significa reconstruir indiscriminadamente tudo o que está dentro dela.
+## 3. Designer authority and procedural assistance
 
-### 2.4 Resolução de conflitos
+**CONFIRMED BY DESIGNER**
 
-Quando as regras entram em conflito:
-1. o sistema deteta a incompatibilidade;
-2. procura alternativas válidas;
-3. tenta resolver automaticamente, alterando apenas elementos editáveis;
-4. se não encontrar solução, apresenta o conflito ao designer;
-5. explica, tanto quanto possível, a localização, a causa e as alternativas;
-6. não destrói silenciosamente a construção existente nem ignora os bloqueios.
+The builder should assist rather than take ownership of the design. It may propose, select and adapt configurations, but explicit designer decisions take precedence.
 
-O comportamento escolhido é uma combinação de tentativa automática e decisão humana quando necessário.
+The editing workflow must support all three kinds of intervention, depending on the situation:
 
-## 3. Inteligência distribuída, mas coordenada
+1. **Replace:** the designer rejects a proposed configuration and chooses another valid option.
+2. **Lock:** the designer protects a piece or region from automatic changes.
+3. **Redesign manually:** the designer directly modifies the arrangement or shape.
 
-O designer quer os dois níveis:
+The procedural system should continue adapting the unprotected parts where possible. A locked decision must not be silently overwritten to make the solver's job easier.
 
-- **Sistema central de construção:** concentra a coordenação, a análise espacial, a resolução de regras, a propagação de restrições, a gestão de regiões e a arbitragem entre peças.
-- **Assets/peças:** possuem descrições e comportamentos locais simples e leves, incluindo informação suficiente sobre a sua estrutura, identidade, encaixes e possibilidades.
+The exact granularity of locks is not decided. A lock might eventually apply to a whole piece, one property, one layer, a connector, or a larger region; these are design questions, not current requirements.
 
-A simplicidade é uma consequência de uma boa arquitetura, não uma desculpa para produzir assets pobres, genéricos ou visualmente inacabados. O objetivo é que cada peça seja bem construída, detalhada e adequada à identidade visual do jogo, sem carregar lógica duplicada ou custos desnecessários em runtime.
+### Example: preserve an intentional opening
 
-A inteligência local não substitui a coordenação central. O sistema central não deve, por outro lado, tratar todas as peças como objetos sem identidade ou sem regras próprias.
+If the designer creates a grass platform with a hole or open center, the system may improve the outer border or adapt neighboring soil and rock. It must not fill the opening merely because a generic continuity rule prefers a solid surface, if the opening has been explicitly protected.
 
-## 4. Peças, módulos e ambiente
+## 4. Incremental updates and expanding analysis
 
-O sistema deve permitir que diferentes tipos de elementos tenham regras adequadas à sua natureza. Exemplos mencionados pelo designer:
-- relva, terra e pedra;
-- estradas e caminhos;
-- plataformas e estruturas suspensas/voadoras;
-- conectores como caminhos de ferro, ligações tipo redstone e cercas, usados como inspiração conceptual para estudar continuidade e curvas, sem copiar a lógica quadrada do Minecraft.
+**CONFIRMED BY DESIGNER**
 
-Uma peça não deve ser entendida apenas como um modelo 3D isolado. Pode participar numa composição maior, ter relações com vizinhos e contribuir para a aparência e estrutura do ambiente.
+When the designer places, removes or edits a piece, the builder should not blindly regenerate the whole level. It should begin with the affected neighborhood and expand its analysis only when local changes are insufficient.
 
-### Exemplo discutido: composição de relva
+A desired high-level sequence is:
 
-Uma peça ou região de relva pode envolver uma composição de superfície e camadas subjacentes, como terra e substrato rochoso. Essas camadas podem usar módulos menores e transições próprias. Peças próximas podem ligar-se visualmente, variar as bordas ou permanecer separadas conforme a configuração e as regras.
+1. detect the edit and identify directly affected pieces or spatial cells;
+2. re-evaluate nearby compatibility and composition rules;
+3. search for a valid local adaptation;
+4. if local resolution fails, expand the affected region;
+5. preserve existing arrangements that remain valid and do not conflict with the edit;
+6. stop when a coherent result is found or when the system needs designer input.
 
-Este exemplo é uma intenção visual/estrutural a explorar, não uma decisão sobre a representação técnica, número de camadas, dimensões ou algoritmo.
+This is an intended behavior, not yet a chosen algorithm. The system may need to track dependencies, regions, constraints or other information to perform it efficiently.
 
-### Exemplo discutido: peças que não se tocam
+**Important distinction:** recalculating a region does not mean replacing every element in it. The builder should minimize unnecessary changes and preserve valid work, especially deliberate designer choices.
 
-Quatro peças nos cantos de uma região podem ser reconhecidas como uma configuração espacial, mesmo sem contacto direto. O sistema poderá considerar ligações, preenchimentos, módulos intermédios, ilhas, curvas ou separações. O comportamento dominante deve ser adaptativo e contextual, não um preenchimento obrigatório.
+### Example: removing a piece from the middle of a grass area
 
-Ainda falta definir como o sistema determina quando a proximidade é relevante e quando as peças devem permanecer independentes.
+The first response should concern the removed piece and its nearby modules. If the resulting opening affects a larger border, road connection or terrain composition, the analysis may expand. The system should not rebuild distant, unrelated regions merely because they belong to the same level.
 
-## 5. Qualidade visual e identidade
+## 5. Conflict handling and failure transparency
 
-O resultado não pode parecer uma massa de modelar mal estruturada, uma coleção de blocos genéricos ou uma mistura visual incoerente.
+**CONFIRMED BY DESIGNER**
 
-O designer quer:
-- peças bonitas e bem trabalhadas;
-- detalhes que recompensem a observação;
-- transições e junções visualmente cuidadas;
-- materiais e acabamento intencionais;
-- fantasia e estilização próprias, sem obrigação de realismo;
-- evitar brilho, materiais ou efeitos estranhos quando usados sem critério;
-- preservar uma linguagem visual coerente com Solve-Me.
+Sometimes the designer's locked choices and the construction rules may leave no valid arrangement. The system should try to solve the problem automatically, but it must not hide failure or silently damage the construction.
 
-A qualidade do asset e a qualidade da composição são responsabilidades relacionadas, mas distintas: uma peça bem modelada pode produzir uma má composição se as regras de ligação e transição forem fracas.
+Expected behavior:
 
-## 6. Referências conceptuais mencionadas
+1. detect that the current constraints cannot all be satisfied;
+2. search for alternative configurations;
+3. modify only elements that are permitted to change;
+4. if a valid result is found, apply or present it according to the future editing workflow;
+5. if no valid result is found, explain that a conflict remains and return control to the designer.
 
-### Minecraft — voxel, blocos e conectores
+A useful conflict report should eventually identify:
+- the affected location or pieces;
+- which rules or requirements disagree;
+- which locked choices constrain the solution;
+- what alternatives the system attempted or can offer.
 
-O interesse está em estudar:
-- comportamento previsível de cada tipo de bloco;
-- padrões e condições de aparecimento;
-- regiões e vizinhanças;
-- conectores que continuam, fazem curvas ou se ramificam;
-- exemplos como redstone, caminhos de ferro e cercas.
+The exact UI and diagnostic format are open. The confirmed principle is transparent failure and human decision when automatic resolution is not possible.
 
-**Limite:** não copiar a grelha visual quadrada nem assumir que a lógica de Solve-Me deve ser voxel. Minecraft é uma referência de clareza de regras e conectividade, não um molde de identidade.
+## 6. Where intelligence belongs: central coordination plus local asset knowledge
 
-### Bad North — conectividade 3D e restrições
+**CONFIRMED BY DESIGNER**
 
-Referência estudada através de transcrição. Interessa investigar:
-- compatibilidade entre peças em mais de duas dimensões;
-- análise das ligações/arestas;
-- tiles com footprints maiores;
-- restrições de terreno e de jogabilidade;
-- regras para evitar repetições visuais.
+The designer wants both a central construction system and assets that contain some simple local knowledge.
 
-### Townscaper — construção incremental
+### Central construction system
 
-Referência estudada através de transcrição. Interessa investigar:
-- reação do sistema à colocação e remoção;
-- reavaliação de uma estrutura já construída;
-- módulos e receitas especiais;
-- adaptação local e efeitos de escala da propagação.
+The central system is responsible for coordinating the larger construction:
+- interpreting spatial relationships between pieces;
+- applying shared and family-specific rules;
+- deciding which pieces or regions need re-evaluation;
+- coordinating compatibility and transitions;
+- managing automatic proposals and conflict resolution;
+- respecting designer locks and manual edits.
 
-Estas referências não validam automaticamente uma solução para Solve-Me. Cada mecanismo deverá ser estudado e avaliado face aos objetivos do jogo.
+The central system is where overall composition is coordinated. It should not depend on every asset implementing its own independent copy of the entire solver.
 
-## 7. WFC e outras técnicas: enquadramento provisório
+### Assets and pieces
 
-Wave Function Collapse (WFC) é uma referência importante para estudar geração baseada em restrições e compatibilidade. Na formulação clássica, existem células/variáveis com conjuntos de possibilidades; o algoritmo observa uma variável, escolhe/colapsa uma possibilidade e propaga restrições para as variáveis relacionadas. A propagação pode levar a novas decisões ou a contradições.
+Each asset should still expose enough local information to participate meaningfully. Depending on the future design, this may include identity, dimensions, occupied space, connection possibilities, variants, boundaries, local behavior or other metadata.
 
-**Não assumir que WFC, sozinho, resolve todo o sistema pretendido.** A visão descrita também envolve problemas que podem exigir mecanismos próprios:
-- análise de proximidade e de regiões;
-- conectores, portas, bordas e footprints;
-- transições e adaptação geométrica;
-- composição de camadas;
-- atualização incremental;
-- controlo manual e bloqueios;
-- validação de jogabilidade;
-- apresentação e explicação de conflitos.
+The designer does **not** want assets to become needlessly complicated or expensive at runtime. Their local behavior should be simple and lightweight where possible, while the central system handles the larger reasoning.
 
-A eventual arquitetura poderá combinar várias técnicas. WFC hierárquico é uma hipótese de estudo, não uma decisão aprovada.
+However, “simple” does not mean crude, generic, unfinished or visually poor. The simplification is architectural: avoid duplicated intelligence and unnecessary runtime cost, not artistic quality.
 
-## 8. Exemplos de problemas que teremos de resolver em conjunto
+### Analogy and limitation: Minecraft blocks
 
-Estes exemplos são perguntas de investigação, não requisitos já especificados:
+The designer cited Minecraft as a useful conceptual example of elements with defined identities and behaviors, including blocks and connectors such as redstone, rails and fences. These illustrate how different element types can follow recognizable connection and placement rules.
 
-- Duas estradas encontram-se perpendicularmente: formam cruzamento, curva, junção, sobreposição ou conflito?
-- Uma estrada chega a uma peça maior do que o espaço disponível: adapta a geometria, cria uma transição, escolhe outra peça ou reporta conflito?
-- Como são gerados automaticamente cantos, vértices, curvas, T-junctions e cruzamentos?
-- Como se garante continuidade visual sem criar costuras, interseções defeituosas ou paredes artificiais?
-- Como distinguir proximidade de ligação efetiva?
-- Quando quatro peças delimitam uma área vazia, o sistema preenche, cria ilhas ou mantém o vazio?
-- Como tratar camadas de superfície e substrato sem obrigar todos os assets a carregar estruturas pesadas?
-- Como combinar peças naturais com plataformas voadoras e estruturas de fantasia?
-- Como definir regras específicas por família de assets sem duplicar a inteligência central?
-- Como preservar a intenção do designer durante propagação e atualizações?
-- Como explicar uma contradição e oferecer alternativas compreensíveis?
+The desired result is not to copy Minecraft's square voxel appearance or its exact grid logic. The reference is useful for studying predictable local rules and connector behavior, while Solve-Me needs its own spatial, visual and construction language.
 
-## 9. Restrições e cuidados de projeto
+## 7. Assets, layers and composition examples
 
-- O jogo deve continuar adequado ao hardware-alvo modesto já identificado para Solve-Me; custos de CPU, memória e geometria terão de ser medidos.
-- Não escolher agora uma grelha, dimensão de célula, resolução de micro-módulos ou frequência de atualização sem casos de uso e testes.
-- Não assumir que tudo deve ser voxel, tile-based, spline-based ou mesh-deformed.
-- Não assumir que todas as peças têm de conhecer profundamente o mundo; a coordenação global pertence ao sistema central.
-- Não assumir que o sistema deve sempre preencher espaços vazios.
-- Não assumir que uma solução visualmente válida é também jogável.
-- Não avançar para implementação antes de existir uma especificação suficientemente clara e exemplos de aceitação.
+The builder must support different families of pieces rather than treating every asset as an interchangeable cube.
 
-## 10. Processo de trabalho e governação
+Examples already raised include:
+- grass, soil and rock;
+- roads and paths;
+- platforms, including floating or fantastical platforms;
+- connectors such as rails, fence-like structures and other continuous elements.
 
-O designer mantém a direção criativa e aprova as regras. O assistente ajuda a:
-- decompor problemas;
-- estudar técnicas e projetos existentes;
-- comparar soluções;
-- formular regras e casos-limite;
-- manter documentação e checkpoints;
-- identificar contradições e lacunas;
-- propor experiências e critérios de validação.
+### Example: a grass piece as part of a layered terrain composition
 
-Cada afirmação deve ser identificada como confirmada, observada numa fonte, hipótese ou questão em aberto. Quando uma referência não responder a uma pergunta, isso deve ser dito explicitamente.
+The designer described a grass element not merely as a flat green model. A terrain composition may visually or structurally involve a grass surface, soil beneath it and a rocky substrate below that. Smaller modules may contribute to each layer, and neighboring grass pieces may require coordinated borders or transitions so the result does not look like disconnected square blocks.
 
-## 11. Estado atual
+This example establishes an artistic and compositional goal: terrain pieces should relate to one another and to their underlying structure. It does **not** decide whether the layers will be separate meshes, one generated mesh, voxel data, material regions, nested modules or another representation.
 
-**Confirmado:** visão adaptativa C dominante; autoridade do designer; ferramentas de substituir/bloquear/redesenhar; atualização incremental com expansão; tentativa de resolução automática e escalada para o designer; inteligência central coordenadora e comportamento local leve nos assets; exigência de qualidade visual e identidade própria.
+### Example: roads meeting at different angles
 
-**Ainda não definido:** modelo espacial, grelha, conectores formais, regras de borda, transições de estradas, vértices, footprints, representação das camadas, mecanismo de proximidade, divisão entre WFC e outros sistemas, formatos de dados, arquitetura de runtime/editor, custos e testes.
+The designer specifically wants to investigate what happens when two roads meet perpendicularly or when a road reaches a larger piece or irregular space. Questions include whether the system chooses a junction, curve, connector, width transition or geometric adaptation; how corners and vertices are formed; and how seams or awkward overlaps are avoided.
 
-O próximo passo é continuar a recolher referências e exemplos concretos, depois transformar cada problema em regras testáveis.
+No road-junction rule has yet been approved. These are important future rule-design exercises.
+
+## 8. Visual quality and the game's own identity
+
+**CONFIRMED BY DESIGNER**
+
+The system must produce results that look deliberately authored and appropriate for Solve-Me. The designer explicitly rejects the idea that a technically simple asset is automatically acceptable.
+
+Desired qualities:
+- carefully modelled and finished assets;
+- interesting detail that rewards looking closely;
+- clean, intentional transitions and junctions;
+- coherent materials and surface treatment;
+- a stylized fantasy/adventure identity;
+- freedom from strict realism where fantasy calls for another result;
+- avoidance of arbitrary gloss, strange material response or effects that damage the composition.
+
+Two different quality problems must be considered:
+1. **Asset quality:** an individual grass, rock, road or platform piece must be well designed.
+2. **Composition quality:** when pieces meet, the resulting arrangement must still look intentional, continuous where appropriate and coherent as a whole.
+
+Good individual assets do not guarantee good composition. The rules and transitions are equally important.
+
+## 9. References and what they are being used to study
+
+The project is using existing games and techniques as research material, not as templates to copy.
+
+- **Wave Function Collapse (WFC):** study of pattern compatibility, constraint propagation and procedural selection.
+- **Bad North:** study of 3D tile connectivity, edge compatibility, larger tile footprints and gameplay constraints.
+- **Townscaper:** study of how a construction can react when blocks are added or removed, and how special recipes can represent particular compositions.
+- **Minecraft:** study of clear local block behavior, neighborhoods and connectors such as rails, redstone and fences.
+
+The available notes are summarized in [Studies and References](01-STUDIES-AND-REFERENCES.md). Source claims, interpretations and Solve-Me decisions must remain separate.
+
+## 10. WFC: a candidate technique, not the entire design
+
+Wave Function Collapse is a constraint-based generation method. In a common form, a set of possible patterns is associated with each cell or variable. The algorithm selects a variable to observe, chooses one of its possible patterns, and propagates the resulting compatibility restrictions to related variables. This repeats until the system reaches a complete assignment or a contradiction.
+
+This is relevant because Solve-Me needs to reason about which pieces can coexist in particular spatial relationships.
+
+However, the desired builder includes more than pattern selection. It also needs designer editing and locks, spatial reasoning beyond direct adjacency, incremental updates, transitions, asset metadata, geometry, diagnostics and gameplay validation. WFC by itself should not be assumed to solve all of these concerns.
+
+Possible supporting techniques may include spatial queries, region analysis, connector graphs, geometry generation, rule evaluation, recipes and validation. Their roles and combination remain open. A hierarchical WFC approach is a hypothesis to investigate, not an approved architecture.
+
+## 11. Implementation independence: the current game is not sacred
+
+**CONFIRMED BY DESIGNER — NEW PRINCIPLE, CHECKPOINT CP-0002**
+
+The project must not become attached to its current implementation merely because code already exists or because work has already been invested in it.
+
+Solve-Me may go through multiple reboots, remakes, deletions, redesigns or subsystem replacements until the project is moving toward the intended quality and direction. Existing code is not automatically good, correct or worth preserving. It must be evaluated honestly against the design goals.
+
+Consequences:
+- do not defend a weak system just because it is already implemented;
+- do not treat the current architecture, assets, tools or level structure as permanent constraints;
+- do not lower the intended quality to accommodate a poor technical foundation without first examining alternatives;
+- be willing to stop, replace or rebuild a subsystem when evidence shows that it is the wrong approach;
+- do not delete or rewrite impulsively: document the problem, identify dependencies and reusable work, define the replacement target, and validate the result.
+
+**Acceptance is based on demonstrated behavior and quality, not the existence of code.** A system that compiles but fails the intended design is not complete.
+
+This principle applies to the game as a whole and to the world builder in particular. The research branch is kept separate so that design exploration does not force changes into the main game branch.
+
+## 12. Performance and technical constraints
+
+The project has previously identified modest target hardware, including an Intel UHD 620-class integrated GPU and 12 GB RAM. This should inform later profiling and implementation choices.
+
+It does not justify prematurely choosing a crude representation or reducing visual ambition without evidence. First define the required behavior and quality; then measure candidate approaches and optimize based on actual costs.
+
+Still undecided:
+- spatial representation and base units;
+- whether any grid is used and at which level;
+- asset footprints and multi-cell occupancy;
+- connector representation;
+- geometry and transition strategy;
+- update scheduling and region expansion limits;
+- runtime versus editor responsibilities;
+- memory, CPU, GPU and rendering budgets.
+
+## 13. Explicitly unresolved design problems
+
+The following are examples of work to be done, not decisions already made:
+
+1. Two roads meet at right angles. Should the result be a crossing, a T-junction, a corner, a shared junction asset, a blended geometry or a conflict?
+2. A narrow road reaches a much wider platform. Does the road widen, use a transition module, branch, terminate or remain separate?
+3. How are corners, vertices, curves and intersections generated and represented?
+4. How does the system distinguish direct contact from meaningful proximity?
+5. When four grass pieces surround an empty region, what determines whether to fill, partially connect or preserve the opening?
+6. How are grass, soil and rock layers represented and joined?
+7. How can natural terrain rules coexist with floating platforms and other deliberately fantastical structures?
+8. Which rules belong to an asset family, and which belong to the central coordinator?
+9. How should probabilistic choices be used without undermining consistency or designer intent?
+10. How are visually coherent results checked for collision, traversal and platform-gameplay validity?
+11. How can the builder explain a contradiction and show useful alternatives?
+
+## 14. Design and development process
+
+The designer owns the creative direction and approves the intended behavior. The assistant/research partner helps analyze examples, compare techniques, formulate rules, identify edge cases and maintain accurate records. Developers implement only after requirements are sufficiently clear and agreed.
+
+For every proposed rule, document:
+- the use case and motivating example;
+- the input conditions;
+- the expected output;
+- prohibited or undesirable outputs;
+- exceptions and priority;
+- interaction with designer locks;
+- failure behavior;
+- visual and gameplay acceptance criteria;
+- evidence needed to validate it.
+
+Do not move directly from an interesting reference to implementation. Do not pretend that a technical term is a complete design.
+
+## 15. Current status
+
+### Confirmed by the designer
+- Adaptive composition is the dominant behavior; independence and forced continuity are controlled special cases.
+- The system proposes and adapts but respects explicit designer decisions.
+- The designer can replace a proposal, lock elements and redesign manually.
+- Updates start locally and expand when necessary.
+- Valid existing work should be preserved where possible.
+- The system tries to resolve conflicts automatically and asks the designer when it cannot.
+- A central coordinator owns global reasoning; assets retain simple, lightweight local knowledge.
+- Architectural simplicity must not mean poor asset quality.
+- Visual coherence and Solve-Me's own identity are essential.
+- The current implementation may be rebooted or replaced if it does not meet the intended direction.
+
+### Not decided
+Spatial model, grid or voxel use, cell size, footprints, connector schema, road junctions, transition geometry, corner/vertex generation, proximity rules, layer representation, solver choice, recipes, update implementation, editor/runtime split, performance budgets and acceptance tests.
+
+### Next work
+Continue collecting reference material and concrete construction examples. Use those to define individual rules and test cases. Do not treat the builder architecture as settled until these rules have been examined together.
