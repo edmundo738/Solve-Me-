@@ -269,3 +269,128 @@ This decomposition is only a way to organize experiments. It must not be mistake
 The designer described building an initially flat grass area from placed blocks, then expecting the builder to create suitable outer borders and drops. Further block placement or movement should cause the border and irregularities to adapt. Floating terrain may need a layered underside: grass at the walkable surface, soil below, and rock deeper down. Where grass meets rock, the builder may create context-dependent intermediate zones such as grass with stones and stony soil. A rock placed above a grass surface may require a different result from rock placed beside the terrain edge.
 
 This example creates research questions that the earlier tile-compatibility references do not answer by themselves: how to infer a larger terrain region from pieces, generate a coherent volume, preserve designer-authored irregularities, coordinate material transitions, and construct on top of a large existing terrain foundation.
+
+
+## 12. Townscaper — the evolution from grid-based building tools to adaptive irregular construction
+
+### Reference context
+
+The designer supplied the transcript of an *AI and Games* episode about Townscaper, including an interview with its creator, Oskar Stålberg. The episode traces ideas across Brick Block, Bad North, Night Call and Townscaper. This is a particularly useful reference because it explains not just the final game, but how several earlier experiments contributed different technical ideas.
+
+The source presents Townscaper as a mixed-initiative construction toy: the player decides where to add or remove a block and may choose its color; the procedural system interprets the resulting shape and supplies architectural modules and details. The player controls the broad construction, while the system handles much of the local adaptation.
+
+### A. Brick Block — topology-aware building construction
+
+The episode describes Brick Block as an early prototype using a fixed 5×5×7 grid. It allowed players to place blocks only when a new cell connected to polygons in neighboring cells, preventing isolated floating blocks while still allowing unusual building forms.
+
+The video describes a tool similar to Marching Cubes: a discretized 3D space is sampled at points and selected points define a polygonal shape. The episode says this helped pieces of apartment architecture fit together around the player's constructed shape.
+
+The prototype exposed a limitation: on a larger grid, the resulting architecture became repetitive. This motivated further work on variation and more flexible spatial layouts.
+
+**Interpretation for Solve-Me:** connectivity rules can provide freedom without allowing every arbitrary placement. However, simple adjacency and a fixed grid do not by themselves solve visual variety, irregular geometry or the designer's need to preserve intentional non-connected pieces.
+
+### B. A central artistic principle: transitions are where the design becomes visible
+
+In the interview, Stålberg explains that he pays particular attention to what happens when things change: one material meeting another, a wall turning a corner, a wall meeting a roof, or a surface changing direction. A uniform wall may need only a subtle texture; the transition is where the construction deserves a deliberate visual response.
+
+**Interpretation for Solve-Me:** this strongly supports treating transitions as first-class design problems rather than as leftover gaps between finished assets. A grass-to-rock edge, a road meeting a platform, a slope meeting a flat surface, or a wall changing direction should each have an intentional treatment. The exact Solve-Me rules remain open.
+
+### C. Bad North — constraints plus gameplay-aware generation
+
+The episode revisits Bad North as a bespoke 3D WFC-like system using more than 300 authored terrain tiles. Tile edges are analyzed to establish possible connections along X, Y and Z. Initial conditions such as water below and sky above, map boundaries, coastlines and cliffs constrain the possibilities. Additional restrictions reduce undesirable repetition.
+
+The episode also emphasizes that visual compatibility is not enough for a strategy level. Houses need suitable surrounding land, and routes must connect beaches to houses. The interview describes a tile-level navigability heuristic, while acknowledging that the implementation assumed too much about movement within a tile and was not fully integrated. The episode separately describes level validation, hard and soft constraints, and restarting generation from a saved initial state when requirements cannot be met.
+
+**Interpretation for Solve-Me:** keep visual/structural compatibility separate from gameplay validation. A piece that visually connects to its neighbor does not automatically guarantee that the player can traverse the resulting surface. Conversely, a visually inaccessible area may be useful if it is deliberately designated as non-traversable. The source also provides a caution: a tile's external connectors do not fully describe its internal navigability.
+
+### D. Night Call — irregular quadrilateral grids
+
+The episode explains that Stålberg developed a grid-deformation tool for Night Call so building forms could fit the shapes of real city blocks. The resulting grid was irregular and skewed rather than a rigid square lattice. The interview describes an approach inspired by hexagonal grids: start from a fixed hexagonal grid, subdivide it into quadrilaterals, subdivide again, and move points to relax the shape.
+
+The purpose was to combine the handcrafted detail possible with modular pieces and the freedom of less regular urban topology.
+
+**Interpretation for Solve-Me:** internal spatial organization need not dictate a visibly rigid grid. A hidden or auxiliary topology may help organize construction while the final geometry remains skewed or irregular. This is relevant to the open question of whether Solve-Me should use one spatial representation for all tasks or combine representations. The episode does not prove that an irregular quad grid is appropriate for Solve-Me's terrain, roads or platforms.
+
+### E. Townscaper — combining multiple specialized methods
+
+The episode characterizes Townscaper as a combination of earlier ideas:
+
+- irregular quadrilateral grids provide a more flexible spatial layout;
+- WFC-inspired constraint selection determines which building modules can fit the current topology;
+- a Marching-Cubes-like fitting process adapts building corner segments to the irregular cells.
+
+The episode stresses that the building modules are no longer simply complete chunks duplicated along walls. They are corner-oriented segments that can be assembled to fit the cell shapes.
+
+This is an important architectural lesson from the reference: the system's output is produced by several cooperating mechanisms, not by asking one algorithm to solve every aspect of construction.
+
+### F. Real-time re-evaluation and separation of structure from decoration
+
+The episode says Townscaper's constraint process was adapted to operate interactively. When a block is placed or removed, the existing structure is re-evaluated: constraints change, possible modules are reconsidered, and new opportunities may appear. The system first identifies suitable structural modules; decoration is applied afterwards. This explains why a block may appear before its details fill in.
+
+The episode also reports that the cost of re-evaluation grows with the size and complexity of the connected structure, because one edit can propagate through a large connected area.
+
+The creator explains that Townscaper may silently ignore a configuration when no compatible modules can be found. The episode gives long, thin steel support structures as a case where the WFC approach can struggle. This is a documented limitation, not a behavior Solve-Me should copy.
+
+**Interpretation for Solve-Me:**
+- distinguish the structural decision from later decoration;
+- consider whether a local edit should trigger a broader constraint re-evaluation;
+- investigate ways to bound the affected region and preserve unaffected valid work;
+- never silently conceal a conflict from the designer;
+- do not assume that local compatibility alone guarantees a globally coherent result.
+
+The source describes re-evaluation of a connected structure, but does not provide enough detail to claim that Townscaper uses the same incremental-region strategy already desired for Solve-Me.
+
+### G. Topology-dependent decoration and special recipes
+
+The episode describes small decorative patterns that respond to available local topology and surfaces. Examples include windows, chimneys, bushes and benches. Windows are described as being cut from a placed mesh using a stencil buffer rather than being embedded in every possible tile variant, reducing edge cases such as windows split by corners.
+
+Larger, distinctive arrangements are called **recipes**. They receive higher priority than ordinary patterns and are designed to be discoverable yet reproducible. The garden example is particularly revealing: garden modules are only eligible in an enclosed, flat area. Because their boundary conditions are restrictive, they appear predictably when the player creates the required enclosure. Smaller details, such as little garden walls, are allowed more variation.
+
+The creator explicitly describes a design goal: players should feel in control of large shapes, while the system can vary smaller shapes. The larger structure should be predictable; small-scale details may be more variable.
+
+**Interpretation for Solve-Me:**
+- distinguish large-scale composition decisions from small-scale variation;
+- use topology to determine which decorative elements are eligible;
+- consider special multi-part recipes for recognizable structures that are awkward to express as independent local pieces;
+- make recipe eligibility understandable and reproducible rather than arbitrary;
+- investigate a hierarchy of control in which the designer retains authority over major shapes while the builder has bounded freedom over details.
+
+These are candidate principles. Solve-Me still needs to define what counts as a large shape, what details may vary, and how the designer can lock either scale.
+
+### H. What this reference contributes — and what it does not
+
+**Strong research contributions:**
+- transitions deserve explicit artistic and technical treatment;
+- spatial topology, module selection and geometric fitting can be separate cooperating responsibilities;
+- a construction system can re-evaluate existing content after additions and removals;
+- structural generation can precede decoration;
+- large-scale shape can be predictable while smaller details vary;
+- topology-dependent recipes can make special compositions both discoverable and reproducible;
+- visual connectivity and gameplay navigability require separate consideration;
+- irregular internal grids can support less rigid final geometry.
+
+**Limitations and unknowns:**
+- the episode is an explanatory account, not source code or a complete technical specification;
+- it does not disclose every data structure, solver detail or performance optimization;
+- Townscaper's silent failure behavior is unsuitable as a model for Solve-Me's designer-facing conflict handling;
+- it does not establish a general solution for arbitrary terrain volumes, organic roads, floating landforms or the designer's full lock/edit workflow;
+- it does not prove that WFC, Marching Cubes or irregular quad grids are individually necessary for Solve-Me.
+
+### Questions to carry into Solve-Me research
+
+- Which transitions should be authored as explicit assets, and which should be generated geometrically?
+- Can a hidden topology organize irregular geometry without forcing the visible world onto a rigid grid?
+- How should the builder separate major composition from small-scale decoration?
+- What conditions make a special recipe eligible, and how can its appearance remain predictable?
+- Can the system re-evaluate only a bounded affected region while still detecting wider dependencies?
+- How should structural compatibility, internal traversability and gameplay reachability be represented separately?
+- How can generated detail remain readable at different viewing distances?
+- What should happen when no valid module exists? The current project direction requires a visible diagnostic and designer choice, not silent omission.
+
+### Source record
+
+- **Reference:** *AI and Games* episode about Townscaper, supplied by the designer as a full timestamped transcript.
+- **Interviewed creator:** Oskar Stålberg.
+- **Other projects discussed:** Brick Block, Bad North and Night Call.
+- **Evidence:** transcript supplied in the conversation; timestamps are retained in the source material above (not reproduced line-by-line here).
+- **Status for Solve-Me:** research reference only; no algorithm or grid representation has been approved.
