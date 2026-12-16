@@ -16,8 +16,9 @@ The goal is not merely to scatter random tiles or to preserve whatever construct
 1. [Vision, requirements and design rationale](00-VISION-AND-REQUIREMENTS.md) — what the system is meant to do and why.
 2. [Studies and references](01-STUDIES-AND-REFERENCES.md) — what has been learned from WFC, Bad North, Townscaper and Minecraft, with evidence separated from interpretation.
 3. [Open questions](02-OPEN-QUESTIONS.md) — unresolved design and engineering problems.
-4. [Checkpoint CP-0002](checkpoints/CP-0002-context-and-reboot-principle.md) — documentation review and the newly recorded principle that the current implementation is not sacred.
-5. [Checkpoint CP-0001](checkpoints/CP-0001-initial-vision.md) — historical record of the first captured vision.
+4. [Checkpoint CP-0005](checkpoints/CP-0005-hybrid-adaptive-construction.md) — hybrid adaptive construction, designer collaboration and the proposed first vertical slice.
+5. [Checkpoint CP-0002](checkpoints/CP-0002-context-and-reboot-principle.md) — documentation review and the principle that the current implementation is not sacred.
+6. [Checkpoint CP-0001](checkpoints/CP-0001-initial-vision.md) — historical record of the first captured vision.
 
 ## Working vocabulary
 
