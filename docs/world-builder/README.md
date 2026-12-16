@@ -97,6 +97,10 @@ The designer confirmed that the builder must infer potential structural relation
 The research direction is to investigate WFC as a principal constraint/pattern reference alongside Graph Grammar and graph rewriting for structural recognition, substitution and branching, with procedural geometry and validation supporting them. This is a cooperative research direction, not a finalized architecture. See [Checkpoint CP-0003](checkpoints/CP-0003-adaptive-terrain-and-hybrid-research.md), the expanded [vision](00-VISION-AND-REQUIREMENTS.md), [studies](01-STUDIES-AND-REFERENCES.md) and [open questions](02-OPEN-QUESTIONS.md).
 
 
+## Latest adaptation-scope decision — 17 December 2026
+
+CP-0005 §13 records the designer's decision to combine local and regional adaptation: reactions may propagate through direct and indirect dependencies, but only across the subset genuinely affected by an edit. Physical/topological connectivity alone must not trigger reconstruction. The system should start locally, expand its impact set when dependencies require it, preserve valid unaffected elements, and validate the boundary against the preserved world. Full-world regeneration is not the default.
+
 ## Latest interaction and spatial-construction clarification — 16 December 2026
 
 Checkpoint CP-0005 now records a refined empty-space policy: contextual inference is useful but weaker; explicit designer protection is a strong authority signal; the preferred behavior combines both, preserving empty space by default and treating uncertain inference as a hypothesis.
