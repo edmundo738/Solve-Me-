@@ -175,6 +175,23 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
   const rules = input.rules ?? DEFAULT_RULES;
   const { candidates, context } = input;
 
+  // Round 3.1 (linha de auditoria2): lista vazia é uma resposta EXPLÍCITA,
+  // nunca uma exceção num caminho público (`scored[0]` não existe).
+  if (candidates.length === 0) {
+    return {
+      alternatives: [],
+      entropy: {
+        shannonUncertainty: 0,
+        structuralCoherence: 0,
+        repetitionRisk: 0,
+        candidateDiversity: 0,
+        note: 'shannonUncertainty, structuralCoherence, repetitionRisk e candidateDiversity são grandezas distintas — não fundir',
+      },
+      coherent: false,
+      explain: 'NO_CANDIDATES: lista de candidatos vazia — nada para avaliar, nada alterado.',
+    };
+  }
+
   const scored: Scored[] = candidates.map((c) => {
     const ctx: RuleContext = { ...context, candidateMaterial: c.material };
     const satisfied: string[] = [];

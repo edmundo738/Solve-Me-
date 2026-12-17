@@ -33,6 +33,8 @@ const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
 import type {
   CollisionShape,
   EntropyReport,
+  FillConfirmation,
+  FillProposal,
   LogicalOccupancy,
   MaterialId,
   OperationReport,
@@ -79,10 +81,20 @@ function resolveOccupancy(spec: RegionSpec): ResolvedOccupancy {
           explain: 'protectedVoid:true exige fillPolicy=forbidden (incoerente)',
         };
       }
+      // Round 3.1 (linha de auditoria1): o OCCUPANCY é a fonte de verdade —
+      // um espelho de compatibilidade contraditório é RECUSADO antes do
+      // DCEL (nunca criação aceita + mundo inválido).
+      if (spec.protectedVoid === false && spec.occupancy.fillPolicy === 'forbidden') {
+        return {
+          ok: false,
+          explain:
+            'protectedVoid:false contradiz fillPolicy=forbidden — occupancy é a fonte de verdade (sem espelho contraditório)',
+        };
+      }
       return {
         ok: true,
         occupancy: spec.occupancy,
-        protectedVoid: spec.protectedVoid ?? spec.occupancy.fillPolicy === 'forbidden',
+        protectedVoid: spec.occupancy.fillPolicy === 'forbidden',
       };
     }
     // sólido explícito
@@ -160,7 +172,20 @@ export class WorldKernel {
   readonly visuals = new Map<RegionId, VisualGeometry>();
   readonly collisions = new Map<RegionId, CollisionShape>();
   private seq = 0;
+  private fillSeq = 0;
   private lastReport?: OperationReport;
+  /**
+   * Round 3.1: propostas de preenchimento em aberto — cada uma guarda o
+   * CONTEXTO (candidatos) em que foi produzida; a confirmação reavalia.
+   */
+  private readonly fillProposals = new Map<
+    string,
+    {
+      proposal: FillProposal;
+      candidates: CoAuthorInput['candidates'];
+      voidContext: boolean;
+    }
+  >();
   /** Contador de mutações (diagnóstico de propostas Q-002: "o mundo mudou?"). */
   private version = 0;
 
@@ -522,7 +547,45 @@ export class WorldKernel {
       });
     }
 
-    /* 3 · ESTADO PROVISÓRIO — a cascata corre num mapa NÃO comprometido. */
+    return this.transactionalAssign(regionId, material, {
+      t0,
+      versionBefore,
+      allBefore,
+      intent: 'assign_material',
+    });
+  }
+
+  /**
+   * Núcleo TRANSACIONAL partilhado (assignMaterial + confirmFillProposal):
+   * estado provisório → cascata de adaptações → restrições obrigatórias →
+   * rollback total OU confirmação atómica. Autoridade e no-op são
+   * verificações prévias do chamador (específicas de cada operação).
+   */
+  private transactionalAssign(
+    regionId: RegionId,
+    material: MaterialId,
+    opts: {
+      t0: number;
+      versionBefore: number;
+      allBefore: RegionId[];
+      intent: string;
+      note?: string;
+    },
+  ): OperationReport {
+    const { t0, versionBefore, allBefore, intent, note } = opts;
+    const fail = (reason: string, explain: string): OperationReport =>
+      this.finish({
+        intent,
+        ok: false,
+        reason,
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain,
+      });
+
+    /* 1 · ESTADO PROVISÓRIO — a cascata corre num mapa NÃO comprometido. */
     const next = new Map(this.occupancies);
     next.set(regionId, { kind: 'solid', material });
     const viewMat = (id: RegionId): MaterialId | undefined => {
@@ -557,7 +620,7 @@ export class WorldKernel {
         }
         if (occN.kind === 'void') {
           stopped.add(n); // vazio: sem tocar — consequência para aqui
-          blockedNotes.push(`${n} bloqueada (vazio protegido)`);
+          blockedNotes.push(`${n} bloqueada (vazio)`);
           continue;
         }
         const curMat = occN.material;
@@ -583,7 +646,7 @@ export class WorldKernel {
       }
     }
 
-    /* 4 · RESTRIÇÕES OBRIGATÓRIAS sobre o estado provisório — qualquer
+    /* 2 · RESTRIÇÕES OBRIGATÓRIAS sobre o estado provisório — qualquer
        fronteira inválida que a operação tocou → CONFLITO: rollback total. */
     const violations: string[] = [];
     for (const id of changed) {
@@ -607,7 +670,7 @@ export class WorldKernel {
       );
     }
 
-    /* 5 · CONFIRMAÇÃO ATÔMICA — só agora o estado comprometido é publicado. */
+    /* 3 · CONFIRMAÇÃO ATÔMICA — só agora o estado comprometido é publicado. */
     this.occupancies.clear();
     for (const [id, occ] of next) this.occupancies.set(id, occ);
     const commitIds = [...changed];
@@ -630,7 +693,7 @@ export class WorldKernel {
     const blockedDesc =
       blockedNotes.length > 0 ? ` Bloqueios: ${blockedNotes.join('; ')}.` : '';
     return this.finish({
-      intent: 'assign_material',
+      intent,
       ok: validation.valid,
       reason: validation.valid ? undefined : 'TOPOLOGY_INVARIANT_FAILED',
       affected: affectedList,
@@ -639,7 +702,138 @@ export class WorldKernel {
       adapted,
       provenance: { before: versionBefore, after: this.version },
       costMs,
-      explain: `Material de "${regionId}" → ${material}. Adaptações em cascata: ${adaptedDesc}; consequências reais: ${affectedList.length} região(ões) afetada(s); propagação parou em ${stopped.size} (avaliação sem mudança ou fronteira inalterada); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.${conflictDesc}${blockedDesc}`,
+      explain: `Material de "${regionId}" → ${material}. Adaptações em cascata: ${adaptedDesc}; consequências reais: ${affectedList.length} região(ões) afetada(s); propagação parou em ${stopped.size} (avaliação sem mudança ou fronteira inalterada); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.${conflictDesc}${blockedDesc}${note ?? ''}`,
+    });
+  }
+
+  /**
+   * Round 3.1 — ciclo COMPLETO de propostas (proposal-only):
+   * proposeFill produz a proposta com contexto → o designer escolhe →
+   * ESTA operação reavalia o estado ATUAL (filosofia de
+   * `confirmConnectionProposal`) e só então efetiva transacionalmente.
+   * Vazio `forbidden` é recusa ABSOLUTA; candidate/cenário obsoletos →
+   * `PROPOSAL_STALE` sem qualquer mutação.
+   */
+  confirmFillProposal(confirmation: FillConfirmation): OperationReport {
+    const t0 = performance.now();
+    const versionBefore = this.version;
+    const allBefore = this.topology.getAllRegions().map((r) => r.id);
+    const fail = (reason: string, explain: string): OperationReport =>
+      this.finish({
+        intent: 'confirm_fill',
+        ok: false,
+        reason,
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain,
+      });
+
+    const record = this.fillProposals.get(confirmation.proposalId);
+    if (!record) {
+      return fail(
+        'NO_PROPOSAL',
+        `Proposta "${confirmation.proposalId}" não encontrada — nada foi alterado.`,
+      );
+    }
+    const { proposal, candidates, voidContext } = record;
+    const regionId = proposal.regionId;
+    const region = this.topology.getRegion(regionId);
+    const occupancy = this.occupancies.get(regionId);
+    if (!region || !occupancy) {
+      return fail(
+        'PROPOSAL_STALE',
+        `Proposta "${proposal.id}" obsoleta: região "${regionId}" já não existe (versão ${proposal.worldVersion}→${this.version}) — nada foi alterado.`,
+      );
+    }
+    // Recusa ABSOLUTA: vazio protegido nunca é preenchível, nem por proposta
+    if (occupancy.kind === 'void' && occupancy.fillPolicy === 'forbidden') {
+      return fail(
+        'VOID_PROTECTED',
+        `Recusa absoluta: "${regionId}" é vazio protegido (fillPolicy=forbidden) — a proposta "${proposal.id}" não pode ser confirmada. Nada foi alterado.`,
+      );
+    }
+    const chosen = candidates.find((c) => c.id === confirmation.alternativeId);
+    if (!chosen) {
+      return fail(
+        'PROPOSAL_STALE',
+        `Proposta "${proposal.id}" obsoleta: alternativa "${confirmation.alternativeId}" já não pertence ao contexto da proposta — nada foi alterado.`,
+      );
+    }
+    // "manter aberto" é uma decisão legítima — confirmar não muta nada
+    if (!chosen.material) {
+      return this.finish({
+        intent: 'confirm_fill',
+        ok: true,
+        reason: 'KEPT_OPEN',
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain: `Proposta "${proposal.id}" confirmada como manter aberto — "${regionId}" continua como estava; nenhuma mutação.`,
+      });
+    }
+
+    // REAVALIAÇÃO do estado ATUAL com o contexto gravado da proposta
+    const neighborMaterials = this.topology
+      .findEdgeNeighbors(regionId)
+      .map((id) => this.materialOf(id))
+      .filter((m): m is MaterialId => m !== undefined);
+    const fresh = coAuthorPropose({
+      candidates,
+      context: {
+        neighborMaterials,
+        allCandidateMaterials: candidates
+          .map((c) => c.material)
+          .filter((m): m is MaterialId => m !== undefined),
+        voidContext,
+      },
+      rules: DEFAULT_RULES,
+      temperature: 1,
+      seed: this.seed,
+    });
+    const freshAlt = fresh.alternatives.find((a) => a.id === confirmation.alternativeId);
+    if (!freshAlt) {
+      return fail(
+        'PROPOSAL_STALE',
+        `Proposta "${proposal.id}" obsoleta: "${confirmation.alternativeId}" não existe na reavaliação (versão ${proposal.worldVersion}→${this.version}) — nada foi alterado.`,
+      );
+    }
+    if (!fresh.coherent || !freshAlt.eligible) {
+      return fail(
+        'PROPOSAL_STALE',
+        `Proposta "${proposal.id}" obsoleta: o estado atual não mantém "${confirmation.alternativeId}" elegível (${freshAlt.hardViolations.join(', ') || 'sem alternativa coerente'}; versão ${proposal.worldVersion}→${this.version}) — nada foi alterado.`,
+      );
+    }
+    // Autoridade sobre o alvo — mesma regra do assign direto
+    if (region.locked) {
+      return fail(
+        'REGION_LOCKED',
+        `Recusado: "${regionId}" está locked — a proposta "${proposal.id}" não pode ser confirmada. Nada foi alterado.`,
+      );
+    }
+    // No-op: o alvo já é o material escolhido
+    if (occupancy.kind === 'solid' && occupancy.material === chosen.material) {
+      return this.finish({
+        intent: 'confirm_fill',
+        ok: true,
+        reason: 'NO_OP',
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        adapted: [],
+        costMs: performance.now() - t0,
+        explain: `"${regionId}" já é ${chosen.material} — confirmação sem efeito; nenhuma mutação.`,
+      });
+    }
+    // Núcleo transacional: fronteiras obrigatórias + commit atómico
+    return this.transactionalAssign(regionId, chosen.material, {
+      t0,
+      versionBefore,
+      allBefore,
+      intent: 'confirm_fill',
+      note: ` Proposta "${proposal.id}" confirmada → "${confirmation.alternativeId}" (reavaliada no estado atual).`,
     });
   }
 
@@ -774,7 +968,7 @@ export class WorldKernel {
   proposeFill(
     regionId: RegionId,
     options: { voidContext?: boolean; input?: Partial<CoAuthorInput> } = {},
-  ): CoAuthorResult & { reason?: string } {
+  ): CoAuthorResult & { reason?: string; proposal?: FillProposal } {
     const t0 = performance.now();
     // Round 3 (linha de auditoria7): consultar uma região inexistente é
     // NOT_FOUND explícito — nunca uma proposta para o vazio nem exceção.
@@ -814,6 +1008,23 @@ export class WorldKernel {
       { id: 'fill_stone', label: 'Preencher com pedra', material: 'stone' as MaterialId },
     ];
 
+    // Round 3.1 (linha de auditoria2): lista vazia → resposta explícita,
+    // sem exceção e sem alterações ao mundo.
+    if (candidates.length === 0) {
+      const explain = 'NO_CANDIDATES: lista de candidatos vazia — nada para avaliar, nada alterado.';
+      this.finish({
+        intent: 'propose_fill',
+        ok: false,
+        reason: 'NO_CANDIDATES',
+        affected: [],
+        preserved: this.topology.getAllRegions().map((r) => r.id),
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain,
+      });
+      return { alternatives: [], entropy: EMPTY_ENTROPY, coherent: false, explain, reason: 'NO_CANDIDATES' };
+    }
+
     const result = coAuthorPropose({
       candidates,
       context: {
@@ -827,6 +1038,16 @@ export class WorldKernel {
       temperature: options.input?.temperature ?? 1.0,
       seed: options.input?.seed ?? this.seed,
     });
+
+    // Round 3.1: a proposta guarda o CONTEXTO (candidatos + voidContext)
+    // em que foi produzida — a confirmação reavalia com ele.
+    const proposal: FillProposal = {
+      id: `fill_prop_${++this.fillSeq}`,
+      regionId,
+      worldVersion: this.version,
+      alternatives: result.alternatives,
+    };
+    this.fillProposals.set(proposal.id, { proposal, candidates, voidContext });
 
     this.lastReport = this.finish({
       intent: 'propose_fill',
@@ -843,7 +1064,11 @@ export class WorldKernel {
       alternatives: result.alternatives,
       explain: result.explain,
     });
-    return { ...result, reason: result.coherent ? undefined : 'NO_COHERENT_ALTERNATIVE' };
+    return {
+      ...result,
+      reason: result.coherent ? undefined : 'NO_COHERENT_ALTERNATIVE',
+      proposal,
+    };
   }
 
   /* ─────────────────── Plataforma (Frente B) ─────────────────── */

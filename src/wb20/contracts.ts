@@ -162,15 +162,50 @@ export type PlatformShapeKind = 'triangle' | 'quad' | 'polygon';
  */
 export interface PlatformPlan {
   regionId: RegionId;
+  /** Camada DCEL da região. */
+  layer: number;
+  /** Elevação completa — dados suficientes para construção independente. */
+  elevation: { baseY: number; topY: number };
   shapeKind: PlatformShapeKind;
+  /** Alias legado de `outerRing`. */
   outline: Vec2XZ[];
+  /** Contorno exterior (fonte da superfície e das paredes exteriores). */
+  outerRing: Vec2XZ[];
+  /** Furos (contornos interiores) — a malha NÃO os preenche. */
+  holes: Vec2XZ[][];
+  /** Área LÍQUIDA: exterior − furos (Round 4: área da superfície real). */
   areaSqMeters: number;
+  /**
+   * Centroide do contorno exterior — APENAS referência: NÃO garante ponto
+   * dentro de polígonos cônccavos (usar point-in-polygon/earcut na malha).
+   */
   centroid: { x: number; z: number };
   equivalentSideMeters: number;
   vertexCount: number;
   strata: StrataLayer[];
   overhangMeters: number;
   silhouetteSeed: number;
+}
+
+/* ─────────────── PROPOSTAS DE PREENCHIMENTO (Round 3.1) ─────────────── */
+
+/**
+ * Proposta de preenchimento produzida por `proposeFill` — guarda o
+ * CONTEXTO em que foi criada; a confirmação reavalia o estado atual
+ * (mesma filosofia de `confirmConnectionProposal`).
+ */
+export interface FillProposal {
+  id: string;
+  regionId: RegionId;
+  /** Versão do mundo quando a proposta foi produzida (diagnóstico). */
+  worldVersion: number;
+  alternatives: Alternative[];
+}
+
+/** Confirmação explícita de uma proposta escolhida pelo designer. */
+export interface FillConfirmation {
+  proposalId: string;
+  alternativeId: string;
 }
 
 /* ─────────────────────── CO-AUTORIA: REGRAS ─────────────────────── */
