@@ -61,6 +61,21 @@ type ResolvedOccupancy =
   | { ok: true; occupancy: RegionOccupancy; protectedVoid: boolean }
   | { ok: false; explain: string };
 
+/**
+ * Round 3.2.1 — cópia INDEPENDENTE e CONGELADA em profundidade de uma
+ * alternativa: `Object.freeze({ ...a })` congelava só o objeto exterior;
+ * os três arrays internos (hardViolations/satisfiedRules/violatedRules)
+ * ficavam partilhados e mutáveis — brecha fechada aqui.
+ */
+function freezeAlternativeDeep(a: Alternative): Alternative {
+  return Object.freeze({
+    ...a,
+    hardViolations: Object.freeze([...a.hardViolations]),
+    satisfiedRules: Object.freeze([...a.satisfiedRules]),
+    violatedRules: Object.freeze([...a.violatedRules]),
+  });
+}
+
 /** Round 3.2 — igualdade estrutural de ocupações (verificação de proposta). */
 function sameOccupancy(a: RegionOccupancy, b: RegionOccupancy): boolean {
   if (a.kind !== b.kind) return false;
@@ -1097,7 +1112,7 @@ export class WorldKernel {
       candidates.map((c) => Object.freeze({ ...c })),
     );
     const frozenAlternatives = Object.freeze(
-      result.alternatives.map((a) => Object.freeze({ ...a })),
+      result.alternatives.map((a) => freezeAlternativeDeep(a)),
     );
     const proposal: FillProposal = Object.freeze({
       id: `fill_prop_${++this.fillSeq}`,
@@ -1126,11 +1141,15 @@ export class WorldKernel {
       propagationStoppedAt: [],
       costMs: performance.now() - t0,
       entropyAfter: result.entropy,
-      alternatives: result.alternatives,
+      // Round 3.2.1: o relatório apresenta o MESMO snapshot congelado
+      alternatives: frozenAlternatives,
       explain: result.explain,
     });
     return {
       ...result,
+      // Round 3.2.1: a decisão apresentada ao designer É o snapshot
+      // profundo-congelado — adulterar arrays internos não muda nada
+      alternatives: frozenAlternatives,
       reason: result.coherent ? undefined : 'NO_COHERENT_ALTERNATIVE',
       proposal,
     };
