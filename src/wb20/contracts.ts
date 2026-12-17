@@ -29,11 +29,47 @@ export type MaterialId = 'grass' | 'dirt' | 'sand' | 'stone' | 'water';
 
 /* ────────────────────────────── INTENÇÃO ────────────────────────────── */
 
-/** Especificação de criação de região expressa como intenção do designer. */
+/**
+ * Ocupação de uma região (Round 3): distingue SUPERFÍCIE SÓLIDA de VAZIO
+ * reconhecido — uma região vazia NUNCA é obrigada a carregar um material
+ * fictício. `fillPolicy` é a regra verificável que substitui a vaga
+ * "protectedVoid" como etiqueta.
+ */
+export type RegionOccupancy =
+  | { kind: 'solid'; material: MaterialId }
+  | {
+      kind: 'void';
+      /** Porque é que o vazio existe. */
+      intent: 'intentional' | 'reserved' | 'unresolved';
+      /** O que se pode fazer com o vazio. */
+      fillPolicy: 'forbidden' | 'proposal-only' | 'allowed';
+    };
+
+/**
+ * Autoridade sobre uma região: quem decidiu e o que o sistema pode mudar.
+ * `locked` = intocável; `autoAdapt` = aceita adaptação em cascata;
+ * `owner` = procedência da decisão.
+ */
+export interface RegionAuthority {
+  locked: boolean;
+  autoAdapt: boolean;
+  owner: 'designer' | 'generator';
+}
+
+/**
+ * Especificação de criação de região expressa como intenção do designer.
+ * Migração segura (Round 3): sólidos continuam a passar `material`
+ * (opcional aqui, obrigatório por validação); vazios passam `occupancy`
+ * {kind:'void'} (ou `protectedVoid:true` → vazio intencional proibido).
+ * `material` + vazio no mesmo spec = erro de spec, nunca material fictício.
+ */
 export interface RegionSpec {
   ring: Vec2XZ[];
   holes?: Vec2XZ[][];
-  material: MaterialId;
+  /** Sólidos. Obrigatório quando `occupancy` não é especificado. */
+  material?: MaterialId;
+  /** Forma explícita da ocupação (sólido ou vazio com política de preenchimento). */
+  occupancy?: RegionOccupancy;
   layer?: number;
   baseY?: number;
   topY?: number;
@@ -68,13 +104,24 @@ export interface RegionRelations {
 
 /* ─────────────────── TRÊS CAMADAS (lógico/visual/colisão) ─────────────────── */
 
-/** Ocupação lógica: quem detém cada região (fonte de verdade topológica). */
+/**
+ * Ocupação lógica: quem detém cada região (fonte de verdade topológica).
+ * Round 3: `occupancy` é a fonte de verdade (sólido vs vazio);
+ * `material` fica opcional e só existe para sólidos (nunca fictício);
+ * `authority` torna verificável o que antes eram etiquetas vagas.
+ * `locked`/`protectedVoid` mantêm-se como espelhos de leitura (compat).
+ */
 export interface LogicalOccupancy {
   regionId: RegionId;
   layer: number;
-  material: MaterialId;
+  /** Presente APENAS para ocupação sólida. */
+  material?: MaterialId;
+  occupancy: RegionOccupancy;
+  authority: RegionAuthority;
   semanticFamily: string;
+  /** Espelho de leitura: `authority.locked`. */
   locked: boolean;
+  /** Espelho de leitura: vazio com fillPolicy 'forbidden'. */
   protectedVoid: boolean;
 }
 
@@ -147,6 +194,12 @@ export interface RuleVerdict {
 export interface Rule {
   id: string;
   description: string;
+  /**
+   * Round 3 — "restrições obrigatórias primeiro; probabilidades depois":
+   * `hard` = restrição obrigatória (candidato que viola fica INELIGÍVEL e
+   * nunca é selecionado); `soft` = preferência estética pontuada no score.
+   */
+  kind: 'hard' | 'soft';
   evaluate(ctx: RuleContext): RuleVerdict;
 }
 
@@ -171,9 +224,19 @@ export interface EntropyReport {
 export interface Alternative {
   id: string;
   label: string;
-  /** Probabilidade softmax (soma =1) — determinística dado score+temperatura. */
+  /**
+   * Probabilidade de SELEÇÃO (Round 3): softmax APENAS entre elegíveis;
+   * candidatos que violam restrições obrigatórias ficam a 0 — visíveis
+   * no relatório, jamais escolhidos.
+   */
   probability: number;
   score: number;
+  /** Round 3: violações de restrições OBRIGATÓRIAS (hard). */
+  hardViolations: string[];
+  /** false → viola pelo menos uma restrição obrigatória (nunca selecionável). */
+  eligible: boolean;
+  /** Score só das preferências (soft) — distinto do score total. */
+  softScore: number;
   satisfiedRules: string[];
   violatedRules: string[];
 }
@@ -200,6 +263,12 @@ export interface OperationReport {
    */
   adapted?: RegionId[];
   costMs: number;
+  /**
+   * Proveniência (Round 3 — fluxo transacional): versão do mundo antes e
+   * depois da confirmação. Operações recusadas/no-op não publicam
+   * proveniência (não houve mutação).
+   */
+  provenance?: { before: number; after: number };
   entropyBefore?: EntropyReport;
   entropyAfter?: EntropyReport;
   alternatives?: Alternative[];

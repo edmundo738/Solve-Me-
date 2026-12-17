@@ -56,6 +56,7 @@ export function transitionAllowed(a: MaterialId, b: MaterialId): boolean {
 /** Regra: transições de material coerentes nas fronteiras. */
 export const materialTransitionRule: Rule = {
   id: 'material_transition',
+  kind: 'hard', // restrição obrigatória: composição do mundo, não gosto
   description: 'Materiais vizinhos devem ter transição natural (ex.: água só com areia)',
   evaluate(ctx: RuleContext): { satisfied: boolean; weight: number; note?: string } {
     // Contexto de vazio NÃO desativa a regra (WB20-03 #3): um vazio junto
@@ -80,6 +81,7 @@ export const materialTransitionRule: Rule = {
 /** Regra: evitar repetição artificial do mesmo material na vizinhança. */
 export const avoidRepetitionRule: Rule = {
   id: 'avoid_repetition',
+  kind: 'soft', // preferência estética (visível na entropia, não bloqueia)
   description: 'O candidato não deve repetir o material já dominante na vizinhança',
   evaluate(ctx: RuleContext): { satisfied: boolean; weight: number; note?: string } {
     if (!ctx.candidateMaterial || ctx.neighborMaterials.length === 0) {
@@ -101,6 +103,7 @@ export const avoidRepetitionRule: Rule = {
 /** Regra: vazio protegido / remoção intencional permanece aberto. */
 export const protectedVoidRule: Rule = {
   id: 'protected_void_stays_open',
+  kind: 'hard', // restrição obrigatória: intenção do designer é intocável
   description: 'Vazio intencional não é preenchido automaticamente',
   evaluate(ctx: RuleContext): { satisfied: boolean; weight: number; note?: string } {
     if (!ctx.voidContext) return { satisfied: true, weight: 1 };
@@ -161,8 +164,12 @@ function softmax(scores: number[], temperature: number): number[] {
 }
 
 /**
- * Pontua candidatos com as regras, aplica softmax com temperatura e devolve
- * alternativas com probabilidades + relatório de entropia multi-greza.
+ * Round 3 — "restrições obrigatórias primeiro; probabilidades depois":
+ *  1. candidatos que violam regras `hard` ficam `eligible:false`,
+ *     `hardViolations` preenchidas e `probability:0` — visíveis no
+ *     relatório, NUNCA selecionáveis;
+ *  2. softmax corre só entre os elegíveis;
+ *  3. `coherent` = existe pelo menos um candidato elegível.
  */
 export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
   const rules = input.rules ?? DEFAULT_RULES;
@@ -172,7 +179,9 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
     const ctx: RuleContext = { ...context, candidateMaterial: c.material };
     const satisfied: string[] = [];
     const violated: string[] = [];
+    const hardViolations: string[] = [];
     let score = 0;
+    let softScore = 0;
     let weightTotal = 0;
     let weightSatisfied = 0;
     for (const rule of rules) {
@@ -181,47 +190,63 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
       if (verdict.satisfied) {
         score += verdict.weight;
         weightSatisfied += verdict.weight;
+        if (rule.kind === 'soft') softScore += verdict.weight;
         satisfied.push(rule.id);
       } else {
         score -= verdict.weight * 1.5; // violação custa mais do que satisfazer
+        if (rule.kind === 'soft') softScore -= verdict.weight * 1.5;
         violated.push(rule.id);
+        if (rule.kind === 'hard') hardViolations.push(rule.id);
       }
     }
-    // candidato sem material (ex.: "manter aberto") só é avaliado pelas regras de contexto
+    const eligible = hardViolations.length === 0;
     return {
       alt: {
         id: c.id,
         label: c.label,
         probability: 0,
         score,
+        hardViolations,
+        eligible,
+        softScore,
         satisfiedRules: satisfied,
         violatedRules: violated,
       },
       rawScore: score,
       material: c.material,
-      // coerência fica guardada para o relatório do melhor candidato
       _coherence: weightTotal > 0 ? weightSatisfied / weightTotal : 1,
     };
   });
 
-  const probabilities = softmax(
-    scored.map((s) => s.rawScore),
-    input.temperature,
+  // Elegíveis primeiro (por score desc, desempate por id) — depois os
+  // eliminados pelas obrigações (continuam visíveis, para explicar).
+  scored.sort(
+    (a, b) =>
+      Number(b.alt.eligible) - Number(a.alt.eligible) ||
+      b.rawScore - a.rawScore ||
+      a.alt.id.localeCompare(b.alt.id),
   );
-  scored.forEach((s, i) => {
-    s.alt.probability = probabilities[i];
+
+  // Probabilidade = softmax APENAS entre elegíveis; eliminados ficam a 0.
+  const eligibleScores = scored.filter((s) => s.alt.eligible).map((s) => s.rawScore);
+  const eligibleProbs =
+    eligibleScores.length > 0 ? softmax(eligibleScores, input.temperature) : [];
+  let e = 0;
+  scored.forEach((s) => {
+    s.alt.probability = s.alt.eligible ? eligibleProbs[e++] : 0;
   });
-  scored.sort((a, b) => b.rawScore - a.rawScore || a.alt.id.localeCompare(b.alt.id));
 
   const best = scored[0];
   const bestCoherence = best._coherence;
 
-  // Entropia de Shannon normalizada (base natural, /ln(n) para [0,1])
+  // Entropia de Shannon normalizada (sobre probabilidades de SELEÇÃO)
   const n = candidates.length;
   const shannon =
     n > 1
-      ? -probabilities.reduce((acc, p) => (p > 0 ? acc + p * Math.log(p) : acc), 0) /
-        Math.log(n)
+      ? -scored.reduce((acc, s) => {
+          const p = s.alt.probability;
+          return p > 0 ? acc + p * Math.log(p) : acc;
+        }, 0) / Math.log(n)
       : 0;
 
   // Risco de repetição do melhor candidato na vizinhança
@@ -249,10 +274,12 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
     note: 'shannonUncertainty, structuralCoherence, repetitionRisk e candidateDiversity são grandezas distintas — não fundir',
   };
 
-  const coherent = best.alt.violatedRules.length === 0;
+  const eligibleCount = scored.filter((s) => s.alt.eligible).length;
+  const eliminated = candidates.length - eligibleCount;
+  const coherent = eligibleCount > 0;
   const explain = coherent
-    ? `${candidates.length} alternativas avaliadas; melhor = "${best.alt.label}" (p=${best.alt.probability.toFixed(3)}, regras: ${best.alt.satisfiedRules.join('+') || 'nenhuma'}); Shannon=${entropy.shannonUncertainty}, coerência=${entropy.structuralCoherence}, repetição=${entropy.repetitionRisk}, diversidade=${entropy.candidateDiversity}`
-    : `CONFLITO: nenhuma alternativa satisfaz todas as regras — melhor candidato "${best.alt.label}" viola ${best.alt.violatedRules.join(', ')}. Sistema reporta em vez de inventar solução destrutiva.`;
+    ? `${candidates.length} alternativas avaliadas${eliminated > 0 ? ` (${eliminated} eliminada(s) por restrições obrigatórias)` : ''}; melhor = "${best.alt.label}" (p=${best.alt.probability.toFixed(3)}, regras: ${best.alt.satisfiedRules.join('+') || 'nenhuma'}); Shannon=${entropy.shannonUncertainty}, coerência=${entropy.structuralCoherence}, repetição=${entropy.repetitionRisk}, diversidade=${entropy.candidateDiversity}`
+    : `CONFLITO: restrições obrigatórias eliminaram todos os candidatos — "${best.alt.label}" viola ${best.alt.hardViolations.join(', ')}. Sistema reporta em vez de inventar solução destrutiva.`;
 
   return {
     alternatives: scored.map((s) => s.alt),
@@ -263,21 +290,27 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
 }
 
 /**
- * Seleção aleatória controlada por seed entre alternativas,
- * proporcional às probabilidades (reproduzível).
+ * Seleção aleatória controlada por seed entre candidatos ELEGÍVEIS,
+ * proporcional às probabilidades (reproduzível). Candidatos que violam
+ * restrições obrigatórias nunca são retornados — se nenhum for elegível,
+ * a seleção é um erro explícito (nunca uma escolha silenciosa).
  */
 export function selectAlternative(
   alternatives: Alternative[],
   seed: number,
 ): Alternative {
+  const eligible = alternatives.filter((a) => a.eligible);
+  if (eligible.length === 0) {
+    throw new Error('WB20: nenhuma alternativa elegível para seleção');
+  }
   const rng = mulberry32(seed);
   const r = rng();
   let acc = 0;
-  for (const alt of alternatives) {
+  for (const alt of eligible) {
     acc += alt.probability;
     if (r <= acc) return alt;
   }
-  return alternatives[alternatives.length - 1];
+  return eligible[eligible.length - 1];
 }
 
 function round4(v: number): number {
