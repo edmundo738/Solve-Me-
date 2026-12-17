@@ -87,27 +87,50 @@ function hashString(s: string): number {
 }
 
 export interface PlanOptions {
-  /** Sobrepõe a família semântica para escolher os estratos (default: material da região via metadata). */
+  /**
+   * Material da OCUPAÇÃO LÓGICA ATUAL — o `WorldKernel.planPlatform`
+   * passa-o explicitamente (Round 3.2); sem ele, a família semântica só é
+   * usada se for um material sólido conhecido (nunca fallback 'grass'
+   * silencioso para vazio).
+   */
   material?: MaterialId;
   /** Fator visual: quanto a geometria decorativa pode exceder a fronteira lógica. */
   overhangMeters?: number;
 }
 
+/** Falhas possíveis de `planPlatform` (literais — consumidores fazem narrowing). */
+export type PlanPlatformFailure =
+  | { ok: false; reason: 'REGION_NOT_FOUND' }
+  | { ok: false; reason: 'REGION_NOT_SOLID' }
+  | { ok: false; reason: 'INVALID_OUTLINE' };
+
 /**
  * Deriva o plano da plataforma a partir do contorno da região no DCEL.
+ * Região sem ocupação sólida NÃO gera plano (Round 3.2).
  */
 export function planPlatform(
   topology: HalfEdgeTopology,
   regionId: RegionId,
   options: PlanOptions = {},
-): PlatformPlan | { ok: false; reason: string } {
+): PlatformPlan | PlanPlatformFailure {
   const region = topology.getRegion(regionId);
   if (!region) {
-    return { ok: false, reason: `Região "${regionId}" não encontrada` };
+    return { ok: false, reason: 'REGION_NOT_FOUND' };
+  }
+  // Material: opção explícita → família sólida conhecida → SEM PLANO.
+  // (Round 3.2: semanticFamily pode estar desatualizado após atribuição;
+  // o kernel passa sempre o material atual — aqui é rede de segurança.)
+  const material =
+    options.material ??
+    (region.semanticFamily && region.semanticFamily in STRATA_BY_MATERIAL
+      ? (region.semanticFamily as MaterialId)
+      : undefined);
+  if (!material) {
+    return { ok: false, reason: 'REGION_NOT_SOLID' };
   }
   const outline = topology.getRegionOuterRingXZ(regionId);
   if (outline.length < 3) {
-    return { ok: false, reason: `Região "${regionId}" sem contorno válido` };
+    return { ok: false, reason: 'INVALID_OUTLINE' };
   }
   // Round 4 (preparação): o plano tem de descrever a superfície COMPLETA —
   // exterior + furos — para a malha não preencher vazios interiores.
@@ -119,11 +142,6 @@ export function planPlatform(
   // Centroide: APENAS referência — não é garantia de interior em côncavos
   // (a malha usará point-in-polygon/earcut, nunca o centroide como oráculo).
   const centroid = centroidOf(outline);
-  const material =
-    options.material ??
-    (region.semanticFamily && region.semanticFamily in STRATA_BY_MATERIAL
-      ? (region.semanticFamily as MaterialId)
-      : 'grass');
 
   const perim = outline.reduce((sum, p, i) => {
     const q = outline[(i + 1) % outline.length];
@@ -136,6 +154,7 @@ export function planPlatform(
     regionId,
     layer: region.layer,
     elevation: { baseY: region.elevation.baseY, topY: region.elevation.topY },
+    material,
     shapeKind: shapeKindOf(outline.length),
     outline,
     outerRing: outline,
