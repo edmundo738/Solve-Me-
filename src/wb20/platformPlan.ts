@@ -109,8 +109,15 @@ export function planPlatform(
   if (outline.length < 3) {
     return { ok: false, reason: `Região "${regionId}" sem contorno válido` };
   }
+  // Round 4 (preparação): o plano tem de descrever a superfície COMPLETA —
+  // exterior + furos — para a malha não preencher vazios interiores.
+  const holes = topology.getRegionHolesRingsXZ(regionId);
 
-  const area = Math.abs(signedAreaXZ(outline));
+  const outerArea = Math.abs(signedAreaXZ(outline));
+  const holesArea = holes.reduce((sum, h) => sum + Math.abs(signedAreaXZ(h)), 0);
+  const netArea = Math.max(0, outerArea - holesArea);
+  // Centroide: APENAS referência — não é garantia de interior em côncavos
+  // (a malha usará point-in-polygon/earcut, nunca o centroide como oráculo).
   const centroid = centroidOf(outline);
   const material =
     options.material ??
@@ -127,11 +134,15 @@ export function planPlatform(
 
   return {
     regionId,
+    layer: region.layer,
+    elevation: { baseY: region.elevation.baseY, topY: region.elevation.topY },
     shapeKind: shapeKindOf(outline.length),
     outline,
-    areaSqMeters: round3(area),
+    outerRing: outline,
+    holes,
+    areaSqMeters: round3(netArea),
     centroid: { x: round3(centroid.x), z: round3(centroid.z) },
-    equivalentSideMeters: round3(Math.sqrt(Math.max(area, 1e-6))),
+    equivalentSideMeters: round3(Math.sqrt(Math.max(netArea, 1e-6))),
     vertexCount: outline.length,
     strata: strataForMaterial(material),
     overhangMeters: overhang,
