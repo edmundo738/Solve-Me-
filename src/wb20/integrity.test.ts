@@ -598,6 +598,131 @@ describe('R3.16 · PlatformPlan completo (preparação Round 4)', () => {
     if (!('ok' in solidPlan)) {
       expect(solidPlan.holes).toEqual([]);
       expect(solidPlan.areaSqMeters).toBeCloseTo(16, 3);
+      expect(solidPlan.material).toBe('dirt');
     }
+  });
+});
+
+/* ─────────────── ROUND 3.2 — ciclo de vida + coerência (auditoria) ─────────────── */
+
+describe('R3.17 · Reutilização de proposta (Round 3.2)', () => {
+  it('confirmar e reutilizar o mesmo id com outra alternativa → PROPOSAL_ALREADY_CONSUMED', () => {
+    const k = new WorldKernel({ seed: 521 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.proposal).toBeDefined();
+
+    const first = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(first.ok).toBe(true);
+    const snap = k.snapshotState();
+    const version = k.worldVersion;
+
+    const again = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_stone',
+    });
+    expect(again.ok).toBe(false);
+    expect(again.reason).toBe('PROPOSAL_ALREADY_CONSUMED');
+    expect(k.snapshotState()).toBe(snap);
+    expect(k.worldVersion).toBe(version);
+    expect(k.getLogical(v.affected[0])?.material).toBe('sand'); // segue sand
+    expect(k.validate().valid).toBe(true);
+  });
+
+  it('adulteração externa do array de candidatos não afeta o snapshot guardado', () => {
+    const k = new WorldKernel({ seed: 522 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+    const evil: Array<{ id: string; label: string; material?: 'grass' | 'dirt' | 'sand' | 'stone' }> = [
+      { id: 'keep_open', label: 'Manter aberto' },
+      { id: 'fill_sand', label: 'Preencher com areia', material: 'sand' },
+    ];
+    const p = k.proposeFill(v.affected[0], { input: { candidates: evil } });
+    expect(p.proposal).toBeDefined();
+
+    // adversário mexe no array original DEPOIS da proposta criada
+    evil.push({ id: 'evil', label: 'maldoso', material: 'stone' });
+    evil[1].label = 'HACKED';
+
+    // o snapshot guardado está congelado e intacto
+    const stored = p.proposal!.alternatives;
+    expect(stored).toHaveLength(2);
+    expect(stored.find((a) => a.id === 'fill_sand')?.label).toBe('Preencher com areia');
+    expect(Object.isFrozen(stored)).toBe(true);
+    expect(Object.isFrozen(stored[0])).toBe(true);
+
+    // e a confirmação usa o snapshot: fill_sand continua válido
+    const conf = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(conf.ok).toBe(true);
+    expect(k.getLogical(v.affected[0])?.material).toBe('sand');
+    expect(k.validate().valid).toBe(true);
+  });
+});
+
+describe('R3.18 · PlatformPlan usa o material da ocupação ATUAL (Round 3.2)', () => {
+  it('relva → areia: plano e estratos acompanham a ocupação, não semanticFamily', () => {
+    const k = new WorldKernel({ seed: 523 });
+    const r = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+    const before = k.planPlatform(r.affected[0]);
+    expect('ok' in before).toBe(false);
+    if (!('ok' in before)) {
+      expect(before.material).toBe('grass');
+      expect(before.strata).toEqual(strataForMaterial('grass'));
+    }
+
+    const change = k.assignMaterial(r.affected[0], 'sand');
+    expect(change.ok).toBe(true);
+
+    // semanticFamily pode ficar 'grass' (espelho antigo) — o plano NÃO
+    // depende dele: material e estratos vêm da ocupação lógica atual.
+    const plan = k.planPlatform(r.affected[0]);
+    expect('ok' in plan).toBe(false);
+    if (!('ok' in plan)) {
+      expect(plan.material).toBe('sand');
+      expect(plan.strata).toEqual(strataForMaterial('sand'));
+    }
+    expect(k.validate().valid).toBe(true);
+  });
+});
+
+describe('R3.19 · Vazio proposal-only → confirmação → plano terrestre (Round 3.2)', () => {
+  it('sem ocupação sólida não há plano; após confirmar fill_sand o plano usa areia', () => {
+    const k = new WorldKernel({ seed: 524 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+
+    const none = k.planPlatform(v.affected[0]);
+    expect(none).toEqual({ ok: false, reason: 'REGION_NOT_SOLID' });
+    expect(k.planPlatform('nao-existe')).toEqual({ ok: false, reason: 'REGION_NOT_FOUND' });
+
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.proposal).toBeDefined();
+    const conf = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(conf.ok).toBe(true);
+
+    const plan = k.planPlatform(v.affected[0]);
+    expect('ok' in plan).toBe(false);
+    if (!('ok' in plan)) {
+      expect(plan.material).toBe('sand');
+      expect(plan.strata).toEqual(strataForMaterial('sand'));
+      expect(plan.elevation.topY).toBeGreaterThan(plan.elevation.baseY);
+    }
+    expect(k.validate().valid).toBe(true);
   });
 });
