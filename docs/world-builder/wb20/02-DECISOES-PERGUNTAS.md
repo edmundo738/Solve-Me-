@@ -30,14 +30,21 @@ Estados: `aberta` · `respondida` · `implementada` · `substituída`.
 - **Decisão:** **procedural** sobre `planPlatform` (planos de dados) + construtores de malha; não introduzir loader/peso novo nesta fase. Se surgir arte autoral `.glb`, retomar como decisão de design.
 
 ## Q-001 · Momento de integração com editor
-- **Estado:** `aberta` · **Sistema:** edição/UX
+- **Estado:** `respondida` (decisão do proprietário, 2026-12-17) · **Sistema:** edição/UX
 - **Contexto:** fundação wb20 existe e é testada; o editor vivo continua grid. O mandato proíbe "adaptar o editor anterior" como ponto de partida.
-- **Alternativas:** (a) primeiro instrumentos de experimentação standalone (§8.4) + demo visual, depois decidir editor; (b) ponte cedo no editor antigo.
-- **Recomendação técnica:** (a) — cumprir a primeira demonstração executável e visual antes de tocar UI.
-- **Pergunta ao proprietário:** (a) ou (b)? — **aguarda resposta**; enquanto isso segue-se (a) por ser a leitura literal do mandato §11.
+- **Resposta do proprietário:** **standalone primeiro**, mas desde o início a respeitar os contratos da arquitura principal — o visualizador é ferramenta de inspeção/desenvolvimento, **nunca uma segunda implementação da topologia**, e não será forçado a adaptar-se mais tarde. Sequência acordada: (1) visualizar regiões/vértices/arestas/fronteiras → (2) relações + proximidade métrica separadamente → (3) observar edições e propagação local → (4) capturar screenshots reais → (5) preparar integração com editor **sem UI prematura**.
+- **Decisão:** seguir a sequência; passos (1)–(4) cumpridos no checkpoint WB20-02 (`Wb20Viewer.tsx`, gate `?wb20=1`).
+- **Afetados:** `src/wb20/Wb20Viewer.tsx`, `src/App.tsx`, `03-ESTADO-E-CHECKPOINTS.md`.
 
 ## Q-002 · Nível de autonomia em ligações entre plataformas próximas (§4.1)
-- **Estado:** `aberta` · **Sistema:** co-autoria/comportamento
+- **Estado:** `respondida` (decisão do proprietário, 2026-12-17) · **Sistema:** co-autoria/comportamento
 - **Contexto:** duas plataformas a2 m — independentes, proposta de ligação, ou automática?
-- **Recomendação técnica:** híbrido (proposição quando compatível; automática só com regras satisfeitas; nunca sobrepor sem pedido).
-- **Pergunta:** nível de autonomia — decisão de design → **aguarda resposta**.
+- **Resposta do proprietário:** **híbrido com comportamento preciso** — a proximidade **nunca** autoriza ligação automática; considerar distância, diferença de altura, orientação/geometria, compatibilidade estrutural, materiais/contexto, espaço disponível e intenção conhecida do designer. Claramente válida + baixo risco + autorizada pelas regras → pode executar automaticamente; múltiplas soluções plausíveis → **apresentar proposta**; informação insuficiente → **manter estruturas separadas**. Uma proposta **não se torna efetiva só porque o algoritmo encontrou solução geometricamente possível**.
+- **Decisão:** implementado em `src/wb20/connection.ts` — limiares: automática ≤1,5 m e Δh≤0,3 m; proposta ≤4,0 m e Δh≤1,5 m; acima, mantidas separadas; **DCEL como veto final** (geometria possível não basta — ver `link-no`); `confirmConnectionProposal` é a única transição que efetiva uma proposta.
+- **Afetados:** `src/wb20/connection.ts`, `connection.test.ts`, `scenarios.ts`, `Wb20Viewer.tsx`.
+
+## D-005 · Visualizador como rota de inspeção na aplicação real
+- **Data:** 2026-12-17 · **Estado:** `implementada`
+- **Problema:** o item "screenshot real da aplicação em execução" exige correr na app real sem misturar UI nova no editor.
+- **Decisão:** gate por query param — `/?wb20=1[&scenario=…]` devolve `<Wb20Viewer/>`; sem o parâmetro, o jogo é byte-a-byte o mesmo (`GameApp` intacto). Zero dependências do viewer para o editor.
+- **Afetados:** `src/App.tsx`, `tools/capture-wb20.mjs`.

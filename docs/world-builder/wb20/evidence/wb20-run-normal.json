@@ -1,0 +1,100 @@
+{
+ "scenario": "normal",
+ "title": "Caso normal — composição coerente + propagação localizada",
+ "summary": "A alteração tocou 2 região(ões); D permaneceu byte-idêntica; invariantes OK.",
+ "stats": {
+  "regionCount": 4,
+  "vertexCount": 12,
+  "halfEdgeCount": 16
+ },
+ "entries": [
+  {
+   "step": 1,
+   "label": "Criar região A (relva)",
+   "ok": true,
+   "affected": [
+    "reg_00001"
+   ],
+   "stoppedAt": [],
+   "explain": "Região \"reg_00001\" criada (grass, 4 vértices, camada 0); 0 regiões existentes preservadas.",
+   "costMs": 0.4
+  },
+  {
+   "step": 2,
+   "label": "Criar região B (terra, fronteira com A)",
+   "ok": true,
+   "affected": [
+    "reg_00002"
+   ],
+   "stoppedAt": [],
+   "explain": "Região \"reg_00002\" criada (dirt, 4 vértices, camada 0); 1 regiões existentes preservadas.",
+   "costMs": 0.3
+  },
+  {
+   "step": 3,
+   "label": "Criar região C (pedra, fronteira com B)",
+   "ok": true,
+   "affected": [
+    "reg_00003"
+   ],
+   "stoppedAt": [],
+   "explain": "Região \"reg_00003\" criada (stone, 4 vértices, camada 0); 2 regiões existentes preservadas.",
+   "costMs": 0.2
+  },
+  {
+   "step": 4,
+   "label": "Criar região D distante (intacta)",
+   "ok": true,
+   "affected": [
+    "reg_00004"
+   ],
+   "stoppedAt": [],
+   "explain": "Região \"reg_00004\" criada (grass, 4 vértices, camada 0); 3 regiões existentes preservadas.",
+   "costMs": 0.1
+  },
+  {
+   "step": 5,
+   "label": "Alterar A: relva → areia (propagação localizada)",
+   "ok": true,
+   "affected": [
+    "reg_00001",
+    "reg_00002"
+   ],
+   "stoppedAt": [
+    "reg_00003"
+   ],
+   "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK.",
+   "costMs": 0.5
+  },
+  {
+   "step": 6,
+   "label": "Sensor de fronteiras de B (após alteração)",
+   "ok": true,
+   "affected": [
+    "reg_00002"
+   ],
+   "stoppedAt": [],
+   "explain": "Fronteiras de B: reg_00001=OK · reg_00003=OK",
+   "costMs": 0
+  }
+ ],
+ "decisions": [],
+ "explainLast": {
+  "opId": "wb20-op-5",
+  "intent": "assign_material",
+  "ok": true,
+  "affected": [
+   "reg_00001",
+   "reg_00002"
+  ],
+  "preserved": [
+   "reg_00003",
+   "reg_00004"
+  ],
+  "propagationStoppedAt": [
+   "reg_00003"
+  ],
+  "costMs": 0.5,
+  "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK."
+ }
+}
