@@ -456,3 +456,52 @@ Reutilização de propostas bloqueada e provada; plano coerente com a ocupação
 
 ###5. Estado final Round 3.2.1
 Imutabilidade profunda provada e imposta por tipo; Round 3.2 fecha com os4 pontos aprovados + esta micro-correção. **Round 4 (malha) continua NÃO autorizada** — aguarda decisão do dono após esta entrega. Objetivo da próxima fase (registrado pelo dono): plataforma com **volume, contorno, espessura, identidade visual e geometria que pertença ao mundo**, sem destruir a lógica espacial construída.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.1 — Superfície superior (1.ª responsabilidade)
+
+**Data:** 2026-12-12 · **Autorização:** dono — Round 4 aprovada com regra: "construir a geometria respeitando a arquitetura desde o primeiro momento"; sequência (1) superfície → (2) paredes → (3) estratos → (4) base → (5) colisão → (6) validação visual; **uma responsabilidade de cada vez**. Esta ronda entrega APENAS o ponto (1).
+
+###1. Triangulação própria — `src/wb20/triangulation.ts`
+- **Ear-clipping** ("orelhas") sobre o polígono mesclado — **NUNCA leque do centroide** (prova R4.2: no côncavo em C o centróide do anel cai FORA, na escavação — um leque teria falhado; a área total fica coberta na mesma).
+- **Furos por ponte visível (keyhole)**: cada furo é ligado ao anel por uma diagonal interna escolhida por busca EXAUSTIVA determinística (visibilidade = sem cruzar nenhuma aresta do anel atual + de todos os furos; ponto médio fora do próprio furo e dos restantes; empates por distância → índices). O furo percorre orientação OPOSTA ao exterior; o caminho de volta repete **M e V** (caminho zero-largura).
+- **Determinístico**: mesma geometria → mesmos vértices e índices (segunda execução `toEqual`). **Zero dependências externas** (doutrina: nada de cópias de bibliotecas sem revisão de licença).
+- Normalização: exterior com área assinada positiva, furos negativa (independente da convenção do DCEL — externo CW do donut é invertido automaticamente).
+- Progresso garantido nunca trava: orelha limpa → emite; sem orelha → pior-tripla (emite se positiva) ou remove vértice achatado (área ~0).
+
+###2. `src/wb20/topSurfaceBuilder.ts` (contrato `TopSurfaceBuilder`)
+- `PlatformPlan` → `TopSurfaceData`: positions (y = `elevation.topY` em TODOS os vértices), indices com **wind corrigido triângulo a triângulo para normal +Y**, uvs planares pelo bounding box do exterior, normals (0,1,0), `triangleCount`.
+- Sem rendering/Three.js — adaptador futuro converte para BufferGeometry.
+
+###3. Provas — `src/wb20/topSurface.test.ts` (R4.1–R4.5),5 formas próprias
+| Teste | Prova |
+|---|---|
+| **R4.1** | triângulo, quadrilátero, pentágono, C côncavo, donut (unitário): Σ áreas == esperada (1e-6), zero degenerados, índices múltiplos de3, determinismo |
+| **R4.2** | centróide do C **FORA** do polígono (leque falharia) + área total coberta + vértices todos dentro |
+| **R4.3** | donut: **Σ área(triângulos ∩ furo) < 1e-6** (recorte Sutherland–Hodgman do triângulo pelo furo convexo — não é o teste do centro), Σ == **84** (100−16), vértices nunca estrito-interior do furo |
+| **R4.4** | cadeia REAL DCEL→`planPlatform`→`buildTopSurface` para as5 formas (regiões espaçadas — o DCEL rejeita sobreposição): bateria completa (topY, normais +Y, UVs finitos, anti-degenerado, Σ==`plan.areaSqMeters`, fronteiras com tolerância float32) + determinismo ponta-a-ponta byte-a-byte |
+| **R4.5** | instância do contrato `topSurfaceBuilder.build` sobre donut real: contagem, área e intersecção-de-área com o furo (tolerância float321e-3) |
+
+###4. Bugs encontrados e corrigidos PELAS provas (a bateria funciona)
+1. **Ponte sem duplicar `V`**: o caminho de volta ia a `V+1` — cunha `(V, M, V+1)` fora do polígono; donut dava **69 em vez de84** (exatamente o triângulo da cunha, área15). Corrigido keyhole `… V → M → furo → M → V → V+1 …`.
+2. Contagem `≥2` errada para triângulo (n−2 = **1**).
+3. Vértices float32 arredondavam para fora da aresta float64 → fronteira com tolerância `distToRing ≤1e-4`.
+4. Formas base colidiam no DCEL (TRI ±3 em volta de (0,0) sobrepunha C e donut) → espaçamento no R4.4.
+
+###5. Gates Round 4.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **78/78** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test25 + topSurface.test5)
+- `npm run test` → **243/244, 22 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **957 ms, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+
+###6. Limitações conhecidas (Round 4.2+)
+- Ponte por busca exaustiva O(V²·arestas) — escala de prova (dezenas de vértices) sem problema; otimização só se justificar com geometrias grandes.
+- O teste de intersecção-de-área usa recorte por polígono **CONVEXO** (furos de prova são convexos); furo côncavo exigirá interseção polígono–polígono completa na validação final.
+- Vértices de ponte ficam duplicados na malha (normal e desejável — costura/UV).
+- Caminhos de emergência do ear-clip (pior-tripla/remoção) não são exercidos por entradas válidas — as provas de área guardam a regressão.
+- Ainda NÃO existe: paredes, estratos, base, colisão própria, adaptador para BufferGeometry e capturas visuais — pontos (2)–(6) da sequência do dono.
+
+###7. Estado final Round 4.1
+Superfície superior construída A PARTIR do `PlatformPlan`, com triangulação própria que passa as5 formas de prova e a bateria geométrica (área = exterior−furos, zero degenerados, intersecção-de-área nula com furos, normais +Y, determinismo). **Próxima ronda (4.2): paredes laterais — volume real, orientação correta e continuidade**, na sequência definida pelo dono.
