@@ -284,3 +284,65 @@ Apenas documentação existente foi atualizada:
 ### 6. Próxima ação
 
 Aguardar a resposta do proprietário à Q-003 e novo material de investigação. Só depois, converter a proposta de slots/portas em contratos executáveis e um protótipo isolado de solver sobre grafo, com evidência e critérios de integração. Não iniciar uma migração geral nem importar bibliotecas externas automaticamente.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 3 — Integridade das decisões, ocupação e composição
+
+**Data:** 2026-12-12 · **Branch:** `arena/fb6ce274-solve-me` · **Regra do proprietário:** nada de editor, malha3D ou WFC até esta ronda fechar as regras que governam o mundo.
+
+###1. Brechas encontradas (auditoria estática do caminho completo de mutações)
+| # | Brecha (reportada + outras encontradas) | Correção |
+|---|---|---|
+| A | `assignMaterial` não verificava `locked`/`protectedVoid` do PRÓPRIO alvo (a cascata respeitava vizinhas; o alvo contornava) | Verificação de AUTORIDADE no kernel antes de qualquer mutação: `REGION_LOCKED`, `VOID_PROTECTED`, `VOID_PROPOSAL_ONLY` |
+| B | Atribuir o material já existente marcava o seed como alterado e acendia a cascata | `NO_OP` explícito: sem versão, sem proveniência, sem cascata, `affected:[]` |
+| C | `validateSemantics` só sincronizava estratos — mundo com fronteira relva\|água era "válido" | `validateBoundaries()` GLOBAL: todos os pares de aresta, incluindo pares novos criados por mutações diretas no DCEL |
+| + | `removeRegion` apagava vazio protegido (destruía a intenção) | Recusa `VOID_PROTECTED` no kernel |
+| + | `proposeFill` em região inexistente devolvia proposta coerente para o vazio | `NOT_FOUND` explícito (alternativas vazias, entropia zerada, sem exceção) |
+| + | `getVisual`/`getCollision`/`getLogical` devolviam referências internas — mutação silenciosa | Devolvem CÓPIAS; `visuals`/`collisions` ficam públicos como superfície de adulteração DETETÁVEL (precedente de `topology`) |
+| + | `RegionSpec` exigia `material` mesmo para vazios (material fictício) | Ocupação formal discriminada (abaixo); specs ambíguos → `SPEC_INVALID` antes do DCEL |
+| + | `moveVertex` direto (fora do kernel) podia criar pares de fronteira novos | Coberto por `validateBoundaries()` global — deteta, não inventa reparação |
+
+###2. Ocupação e autoridade formalizadas (contratos)
+```
+RegionOccupancy = {kind:'solid', material} | {kind:'void', intent, fillPolicy:'forbidden'|'proposal-only'|'allowed'}
+RegionAuthority = {locked, autoAdapt, owner:'designer'|'generator'}
+```
+- `LogicalOccupancy` ganhou `occupancy` + `authority`; `material` passou a OPCIONAL (presente só em sólidos — nunca fictício); `locked`/`protectedVoid` mantêm-se como espelhos de leitura.
+- **Migração (consumidores identificados)**: `RegionSpec` = scenarios, connection (ponte), testes, viewer — todos passam `material` para sólidos (inalterados); vazios usam `occupancy:{kind:'void'}` ou `protectedVoid:true` sem material. `getLogical().material` = `MaterialId | undefined`; consumidores usam `?? default` (connection) ou leem só sólidos (viewer/scenarios/testes) — **62/62 sem quebras**. `material` + `protectedVoid` no mesmo spec = rejeitado (o padrão da Round 2 passou a `SPEC_INVALID`, com teste próprio).
+
+###3. Operações transacionais + obrigações antes das probabilidades
+- `assignMaterial`: **autoridade → no-op → estado provisório (cascata num mapa não comprometido) → restrições obrigatórias (fronteiras do estado provisório) → conflito? NADA muda (`BOUNDARY_CONFLICT`, rollback byte-a-byte, sem proveniência) ou confirmação ATÔMICA** (commit + sync dos estratos + `provenance:{before,after}`).
+- Co-autoria: `Rule.kind: 'hard'|'soft'` — `material_transition` e `protected_void_stays_open` = hard; `avoid_repetition` = soft. Candidato hard-violado → `eligible:false`, `hardViolations`, `probability:0`, **visível no relatório mas nunca selecionável** (`selectAlternative` filtra e lança erro se nenhum elegível). Softmax APENAS entre elegíveis; `coherent` = ≥1 elegível; `softScore` reportado à parte.
+- Efeitos honestos nos testes antigos (documentados, não enfraquecidos): conflito passa a exigir violação OBRIGATÓRIA (D9 dividiu-se: hard→CONFLITO+inelegível; soft→elegível+risco na entropia); teste de temperatura usa contexto com vários elegíveis (com1 elegível Shannon=0 em qualquer σ, por definição); D6/poke usam a superfície interna pública (getters são cópias); D4 passa a afirmar a SEPARAÇÃO topologia✓/mundo✗.
+
+###4. Validadores separados
+`validateTopology()` · `validateOccupancy()` (estratos + DCEL-sem-ocupação + órfãs + vazio sem estratos de sólido) · `validateBoundaries()` (pares de aresta globais) · `validateAuthority()` (locked/fillPolicy coerentes DCEL↔kernel, órfãs) · **`validateWorld()` = os quatro**. `validateSemantics()` = alias de ocupação; `validate()` = `validateWorld()` (mantém `.semantics` por compat).
+
+###5. Testes adversariais (tabela do proprietário → `src/wb20/integrity.test.ts`,14 testes)
+| Cenário exigido | Teste | Comportamento provado |
+|---|---|---|
+| grass→grass | R3.1 | `NO_OP`: versão/snapshot/vizinhas intactos, `provenance` ausente |
+| alterar locked | R3.2 | `REGION_LOCKED` byte-idêntico; remover locked → `LOCKED_PROTECTED`; remover void → `VOID_PROTECTED` |
+| alterar vazio protegido | R3.3 | `VOID_PROTECTED` + caminho legítimo explicado (`proposeFill`); forma legada também |
+| A→fronteira impossível com B locked | R3.4 | `BOUNDARY_CONFLICT`, **NENHUMA alteração aplicada**, snapshot=idêntico, explica o bloqueio |
+| forçar candidatos hard | R3.5 | `eligible:false`+`probability:0` em todos os fills; qualquer seed devolve `keep_open`; lista mista só devolve elegível |
+| criar incompatível | R3.6 | criação aceite com aviso `ATENÇÃO…INVÁLIDO`; topologia✓ / fronteiras✗ / mundo✗; reparo legítimo (água→areia) re-verde |
+| região inexistente | R3.7 | `NOT_FOUND` em assign/remove/proposeFill/select; relations/evaluateBoundaries/getters não lançam |
+| mutar getVisual() | R3.8 | cópias: overhang/strata/walkable/material/authority do kernel intactos |
+| vazio sem material fictício | R3.9 | `occupancy`/`authority`/estratos coerentes; `keep_open` vence; specs ambíguos → `SPEC_INVALID`, DCEL intocado |
+| validadores separados | R3.10 | bypass DCEL: topologia✓, ocupação✗, autoridade✗, fronteiras✓ (domínios distintos), mundo✗; mundo saudável passa os4 |
+
+###6. Gates Round 3 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **62/62** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test14),4 ficheiros
+- `npm run test` → **227/228,21 ficheiros** — falha única = `system3` baseline (intocada, sem enfraquecimento)
+- `npm run build` → **1.02 s, exit0**
+- Smoke real (Chromium headless, dev :3001): cenários `normal`/`conflict`/`chain`/`relations` carregam, `invariantes OK`, **0 erros de página**
+- Sem mudança visual de comportamento → as10 evidências da Round 2 continuam corretas (nenhuma nova captura necessária; nenhum teste visual alegado)
+
+###7. Limitações mantidas (honestas)
+- `space_available` vs DCEL2D (Round 2 · 4b); `worldVersion` como diagnóstico (o detector real é a reavaliação); mutações diretas no DCEL são DETETADAS pelos validadores globais mas não reparadas automaticamente (reportar ≠ inventar); container cloud ≠ UHD620 (sem alegação de desempenho).
+
+###8. Estado final Round 3
+As3 brechas + os6 bypasses adicionais estão fechados e provados; ocupação/autoridade formalizadas com migração compatível; transacionalidade com rollback; obrigações antes das probabilidades; validadores separados. **Editor, malha3D e WFC continuam NÃO avançados** — próximas rondas aguardam direção do proprietário.
