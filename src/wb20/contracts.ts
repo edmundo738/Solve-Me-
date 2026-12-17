@@ -166,6 +166,13 @@ export interface PlatformPlan {
   layer: number;
   /** Elevação completa — dados suficientes para construção independente. */
   elevation: { baseY: number; topY: number };
+  /**
+   * Material da OCUPAÇÃO LÓGICA ATUAL — passado EXPLICITAMENTE pelo
+   * `WorldKernel.planPlatform` (Round 3.2): nunca deriva de
+   * `semanticFamily`, que pode ficar desatualizado após
+   * `assignMaterial`/confirmação de proposta.
+   */
+  material: MaterialId;
   shapeKind: PlatformShapeKind;
   /** Alias legado de `outerRing`. */
   outline: Vec2XZ[];
@@ -193,13 +200,21 @@ export interface PlatformPlan {
  * Proposta de preenchimento produzida por `proposeFill` — guarda o
  * CONTEXTO em que foi criada; a confirmação reavalia o estado atual
  * (mesma filosofia de `confirmConnectionProposal`).
+ *
+ * CICLO DE VIDA (Round 3.2): snapshot INDEPENDENTE e imutável — os
+ * candidatos são copiados e congelados no momento da proposta (adulteração
+ * externa do array original não afeta o guardado); a ocupação inicial do
+ * alvo fica registada para verificação na confirmação; após confirmação
+ * bem-sucedida a proposta é CONSUMIDA (reutilizar o id →
+ * `PROPOSAL_ALREADY_CONSUMED`).
  */
 export interface FillProposal {
   id: string;
   regionId: RegionId;
   /** Versão do mundo quando a proposta foi produzida (diagnóstico). */
   worldVersion: number;
-  alternatives: Alternative[];
+  /** Snapshot congelado das alternativas apresentadas ao designer. */
+  alternatives: readonly Alternative[];
 }
 
 /** Confirmação explícita de uma proposta escolhida pelo designer. */
