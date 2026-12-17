@@ -117,3 +117,18 @@ Extraídas da transcrição fornecida — aplicáveis diretamente:
 ## 8. Regras de execução (mantidas)
 
 Sem apagar o legado; sem migração de níveis; sem merge para `main`; commits pequenos; system3 intocado; medições honestas; limitações declaradas; documentação/checkpoint atualizados apenas com o que foi realmente verificado.
+---
+
+## 9. Atualização de investigação — topologia, slots, interfaces e técnicas complementares (2026-12-17)
+
+Esta atualização amplia o projeto, não substitui a direção anterior.
+
+1. O **DCEL continua a ser a fonte de verdade** para regiões e relações espaciais. A malha de construção e o solver não devem transformar-se numa segunda topologia autoritativa.
+2. Estudar uma **Generation Slot Layer derivada do DCEL**, onde o solver decide sobre espaços de composição. Slots locais e slots multi-região são possibilidades em investigação; Q-003 está em aberto.
+3. Generalizar a noção de conector existente: um **Port/Interface Contract** deve representar papel semântico, orientação, perfil geométrico, largura/elevação, requisito estrutural e compatibilidade. Proximidade não cria uma porta nem uma ligação.
+4. Comparar DeBroglie como referência de WFC sobre grafo/constraints não locais; TownBuilder/MesoGen como referências de slots/interfaces/deformação; MarkovJunior para reescrita faseada; Shape Grammars para decomposição hierárquica de assets; CA/Blue Noise para variação de campo. Nenhuma biblioteca está adotada.
+5. A proposta antiga de triangulação seguida de junção prioritária em quads é **uma técnica candidata**, não uma exigência de que o mundo final seja quad-dominant. O modelo deve manter espaço para triângulos, quadriláteros, pentágonos e polígonos com valência variável, conforme a geometria e o contexto.
+6. WebGPU deve ser avaliado para operações paralelas (campos, erosão, densidade, vegetação e malha). A decisão de topologia/autoridade e a resolução de conflitos devem continuar explicáveis e determinísticas; qualquer aceleração precisa de benchmark e fallback verificável.
+7. Inventário e limites das referências: ver `04-TOWNSCAPER-ALGORITMOS-ESTUDO.md` §10; papel das técnicas e hierarquia de restrições: ver `09-PROBABILITY-ENTROPY-COAUTHOR-STUDY.md` §8.
+
+**Estado honesto:** Generation Slots, Port Catalog, solver WFC sobre grafo irregular e integração destas técnicas com a malha adaptativa continuam por implementar. Esta nota é direção de investigação, não evidência de código funcional.
