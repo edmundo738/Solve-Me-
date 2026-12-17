@@ -108,8 +108,10 @@ describe('WB20-03.2 · Material altera lógico, visual e colisão de forma coord
     const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass', topY: 1 });
     const id = a.affected[0];
 
-    // "trapaça": alguém mexe na colisão sem tocar no lógico
-    const collision = k.getCollision(id)!;
+    // "trapaça": alguém mexe na colisão INTERNA (superfície pública
+    // documentada) sem tocar no lógico — os getters oficiais devolvem
+    // cópias e não servem para isto (Round 3)
+    const collision = k.collisions.get(id)!;
     collision.walkableTop = false;
 
     const semantics = k.validateSemantics();
@@ -126,7 +128,7 @@ describe('WB20-03.2 · Material altera lógico, visual e colisão de forma coord
   it('ADVERSARIAL: estrato visual dessincronizado também é apanhado', () => {
     const k = new WorldKernel({ seed: 313 });
     const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass', topY: 1 });
-    const visual = k.getVisual(a.affected[0])!;
+    const visual = k.visuals.get(a.affected[0])!;
     visual.strata = strataForMaterial('stone'); // visual diz pedra, lógico diz relva
 
     const semantics = k.validateSemantics();
@@ -172,14 +174,15 @@ describe('WB20-03.3 · Contexto de vazio não contorna a compatibilidade de mate
 describe('WB20-03.4 · Auditoria round 2 — void protegido e cadeia com adaptações reais', () => {
   it('ADVERSARIAL · void protegido: preenchimento nunca vence — keep_open ganha mesmo sem voidContext', () => {
     const k = new WorldKernel();
-    // região COM protectedVoid: true — a proteção tem de estar no ESTADO,
-    // não apenas no contexto da chamada (auditoria B)
+    // Round 3: vazio PROTEGIDO de verdade — ocupação void, SEM material
+    // fictício; a proteção está no ESTADO (fillPolicy), não no contexto
     const r = k.createRegion({
       ring: QUAD(0, 0, 4, 4),
-      material: 'grass',
-      protectedVoid: true,
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
     });
     expect(r.ok).toBe(true);
+    expect(k.getLogical(r.affected[0])?.material).toBeUndefined();
+    expect(k.getLogical(r.affected[0])?.occupancy.kind).toBe('void');
 
     // chamada normal (SEM voidContext): ainda assim keep_open é a melhor
     const fill = k.proposeFill(r.affected[0]);

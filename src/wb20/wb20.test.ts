@@ -203,7 +203,13 @@ describe('D4 · Composição com materiais e regras de fronteira', () => {
       .find((x) => x.neighborId === g.affected[0]);
     expect(bad?.ok).toBe(false);
     expect(bad?.note).toContain('water');
-    expect(k.validate().valid).toBe(true);
+    // Round 3 (linha de auditoria6): o par criado diretamente é DETETADO —
+    // topologia válida, mas o MUNDO não é declarado válido
+    expect(k.validateTopology().valid).toBe(true);
+    expect(k.validateBoundaries().valid).toBe(false);
+    expect(k.validateBoundaries().problems.join(' ')).toContain('transição inválida');
+    expect(k.validate().valid).toBe(false);
+    expect(g.explain).toContain('ATENÇÃO'); // aviso na criação que introduz o par
   });
 });
 
@@ -250,7 +256,8 @@ describe('D6 · Separação entre geometria visual, ocupação lógica e colisã
     const collisionBefore = JSON.stringify(k.getCollision(a.affected[0]));
 
     // a geometria visual passa a exceder a fronteira em0,8 m
-    const visual = k.getVisual(a.affected[0])!;
+    // (Round 3: via mapa interno público — getVisual devolve cópias)
+    const visual = k.visuals.get(a.affected[0])!;
     visual.overhangMeters = 0.8;
 
     const relAfter = k.relations(a.affected[0]);
@@ -351,20 +358,39 @@ describe('D9 · Regras e probabilidades para alternativas coerentes', () => {
     k.createRegion({ ring: QUAD_A, material: 'grass' });
     const b = k.createRegion({ ring: QUAD_B, material: 'dirt' });
 
-    const cold = k.proposeFill(b.affected[0], {
-      voidContext: true,
-      input: { temperature: 0.1 },
-    });
-    const hot = k.proposeFill(b.affected[0], {
-      voidContext: true,
-      input: { temperature: 5 },
-    });
+    // Round 3: sem voidContext todos os candidatos são elegíveis — a
+    // temperatura molda a distribuição de SELEÇÃO (com um único elegível
+    // a incerteza seria0 em qualquer temperatura, por definição).
+    const cold = k.proposeFill(b.affected[0], { input: { temperature: 0.1 } });
+    const hot = k.proposeFill(b.affected[0], { input: { temperature: 5 } });
     expect(cold.entropy.shannonUncertainty).toBeLessThan(
       hot.entropy.shannonUncertainty,
     );
   });
 
-  it('sem alternativa coerente o sistema REPORTA o conflito em vez de inventar', () => {
+  it('restrição obrigatória violada → CONFLITO (reporta) e candidato fica inelegível', () => {
+    const result = proposeAlternatives({
+      candidates: [{ id: 'only_water', label: 'Só água', material: 'water' }],
+      context: {
+        neighborMaterials: ['grass', 'grass'],
+        allCandidateMaterials: ['water'],
+      },
+      temperature: 1,
+      seed: 3,
+    });
+    expect(result.coherent).toBe(false);
+    expect(result.explain).toContain('CONFLITO');
+    expect(result.alternatives[0].eligible).toBe(false);
+    expect(result.alternatives[0].hardViolations).toContain('material_transition');
+    expect(result.alternatives[0].probability).toBe(0);
+    expect(result.entropy.structuralCoherence).toBeLessThan(1);
+    // e a seleção recusa-se a escolher um candidato eliminado
+    expect(() => selectAlternative(result.alternatives, 1)).toThrow(
+      'nenhuma alternativa elegível',
+    );
+  });
+
+  it('preferência violada (repetição) NÃO bloqueia: candidato elegível, risco reportado na entropia', () => {
     const result = proposeAlternatives({
       candidates: [{ id: 'only_grass', label: 'Só relva', material: 'grass' }],
       context: {
@@ -374,8 +400,13 @@ describe('D9 · Regras e probabilidades para alternativas coerentes', () => {
       temperature: 1,
       seed: 3,
     });
-    expect(result.coherent).toBe(false);
-    expect(result.explain).toContain('CONFLITO');
+    // Round 3: evitar_repetição é PREFERÊNCIA (soft) — sem restrição
+    // obrigatória violada há candidato elegível e o sistema escolhe,
+    // continuando a reportar o risco à parte (entropia ≠ coerência).
+    expect(result.coherent).toBe(true);
+    expect(result.alternatives[0].eligible).toBe(true);
+    expect(result.alternatives[0].violatedRules).toContain('avoid_repetition');
+    expect(result.alternatives[0].hardViolations).toHaveLength(0);
     expect(result.entropy.repetitionRisk).toBe(1);
     expect(result.entropy.structuralCoherence).toBeLessThan(1);
   });

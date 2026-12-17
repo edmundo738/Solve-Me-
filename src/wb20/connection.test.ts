@@ -202,11 +202,20 @@ describe('WB20-03 · Q-002 adversarial (interpretações erradas têm de falhar)
 
   it('TRUQUE: região protegida (protectedVoid) não recebe ligação', () => {
     const k = new WorldKernel({ seed: 15 });
-    const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass', topY: 1, protectedVoid: true });
+    // Round 3: vazio PROTEGIDO é um vazio de verdade — sem material fictício
+    const a = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      topY: 1,
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
+    });
+    expect(a.ok).toBe(true);
     const b = k.createRegion({ ring: QUAD(5, 0, 9, 4), material: 'dirt', topY: 1 });
     const dec = evaluateConnection(k, a.affected[0], b.affected[0], 'requested');
     expect(dec.outcome).toBe('keep_separate');
     expect(dec.rulesFailed).toContain('protected_void');
+    // e o vazio continua vazio após a tentativa
+    expect(k.getLogical(a.affected[0])?.material).toBeUndefined();
+    expect(k.getLogical(a.affected[0])?.occupancy.kind).toBe('void');
   });
 });
 
