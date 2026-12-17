@@ -31,3 +31,14 @@ Construir deve ser parte divertida do jogo, não microgestão técnica.
 ## Proibido sem autorização
 
 Apagar sistemas legados · migrar níveis · merge para `main` · tocar na falha `system3` (tarefa própria) · transportar código antigo para a nova arquiteta sem aprovação · declarar "concluído" sem evidência · confundir testes com validação visual.
+---
+
+## 16. Investigação independente da engine (2026-12-17)
+
+A investigação técnica do World Builder não fica limitada ao Godot. O repositório atual do Solve-Me é TypeScript/Three.js; Godot, Unity, C#, C++, Rust, WebAssembly e WebGPU são fontes possíveis de estudo e comparação, não uma decisão de trocar a tecnologia do jogo.
+
+- Estudar código aberto não autoriza copiar/importar componentes. A regra de autorização explícita para transportar código mantém-se.
+- Verificar a licença real e as licenças de dependências antes de qualquer reutilização. Sem licença encontrada ou com aviso incompleto → estudo técnico apenas até esclarecimento.
+- Um projeto que anuncia WFC 3D não é automaticamente adequado a regiões DCEL/portas arbitrárias; confirmar a API e a topologia no código, não apenas no README.
+- WebGPU é uma opção de aceleração, não um requisito nem a autoridade de decisão. Medir contra uma referência CPU determinística; não colocar a lógica de locks, vazios protegidos ou conflitos fora de um caminho verificável.
+- WFC, reescrita Markov, gramáticas de forma, autómatos celulares e extração de malha têm responsabilidades diferentes. A combinação deve ser orientada pelo problema, sem colapsar tudo num «gerador universal».
