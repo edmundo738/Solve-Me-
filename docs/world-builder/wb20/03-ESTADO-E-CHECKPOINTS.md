@@ -505,3 +505,51 @@ Imutabilidade profunda provada e imposta por tipo; Round 3.2 fecha com os4 ponto
 
 ###7. Estado final Round 4.1
 Superfície superior construída A PARTIR do `PlatformPlan`, com triangulação própria que passa as5 formas de prova e a bateria geométrica (área = exterior−furos, zero degenerados, intersecção-de-área nula com furos, normais +Y, determinismo). **Próxima ronda (4.2): paredes laterais — volume real, orientação correta e continuidade**, na sequência definida pelo dono.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.1.1 — Robustez geométrica da triangulação
+
+**Data:** 2026-12-12 · **Base:** revisão do dono sobre `85fb0bf` (aprovação condicionada:3 pontos antes da Round 4.2). Princípio do dono preservado: **"não precisamos de abandonar o Ear Clipping — precisamos de provar os seus limites e torná-los explícitos… um algoritmo que nunca mente sobre a geometria que conseguiu construir."**
+
+###1. Falha explícita na ligação de furos (ponto do dono)
+- **ANTES**: `if (!bridge) continue;` — ignorava o furo e triangulava por cima (superfície mentirosa).
+- **AGORA**: `triangulatePolygonWithHoles` devolve união discriminada:
+  `TriangulationSuccess {ok:true, vertices, indices}` |
+  `TriangulationFailure {ok:false, reason: 'INVALID_INPUT'|'BRIDGE_NOT_FOUND'|'EARCLIP_IMPOSSIBLE', explain, vertices=EXTERIOR ORIGINAL, indices=[]}`.
+- `BRIDGE_NOT_FOUND`: nenhuma ponte visível (ex.: furo FORA do exterior — o teste do ponto médio "dentro do anel" é obrigatório nas duas passagens) → **nenhum triângulo emitido, geometria original preservada, nada preenchido**.
+- Validação upfront (`INVALID_INPUT`): <3 vértices distintos, área nula (exterior/furo), furo a cruzar o exterior, furo a cruzar outro furo.
+- Pontes calculadas sobre cópia de trabalho; qualquer falha descarta-a e devolve o original — **nunca mescla parcial**.
+
+###2. Ear clipping sem triângulos de emergência (ponto do dono)
+- **REMOVIDO** o caminho que emitia a "melhor tripla" sem provar orelha, e a remoção arbitrária de vértices (alterava a região coberta).
+- Ciclo novo: **orelha PROVADA** (convexa + sem vértices estritamente dentro) → emite; senão **remoção SEGURA** (só: ponto duplicado consecutivo OU vértice colinear ESTRE os vizinhos — nenhuma altera a região coberta); senão **`EARCLIP_IMPOSSIBLE`** (falha explícita).
+- Progresso ≠ validade: cada iteração remove exatamente1 vértice (emissão ou remoção segura) — termina sempre; e só termina com triângulos provados ou uma falha.
+- `TopSurfaceBuilder` propaga: lança `Error` com `reason` identificável (`/BRIDGE_NOT_FOUND/`, `/INVALID_INPUT/`) — nunca malha parcial.
+
+###3. Bateria ampliada (ponto do dono)
+| Teste | Formas/casos |
+|---|---|
+| **R4.6** | **convexo assimétrico** (lados/ângulos diferentes), **côncavo multi-reentrância** (U+poste,2 reentrâncias), **furo deslocado ao canto**, **dois furos** — bateria completa + determinismo |
+| **R4.7** | **orientações invertidas**: exterior revertido, exterior+furos revertidos, donut totalmente revertido — mesma área, determinístico (o donut CW do backend já era um caso invertido nativo) |
+| **R4.8** | **falhas explícitas**: <3 vértices, colineares, bowtie (área nula), furo a cruzar exterior → `INVALID_INPUT` com geometria original (`vertices` intactos, `indices:[]`); **furo fora → `BRIDGE_NOT_FOUND`, zero triângulos**; builder lança `Error(/BRIDGE_NOT_FOUND/)` e `Error(/INVALID_INPUT/)` |
+| **bateria ganhou** | **sobreposição par-a-par ≈0** (recorte A∩B triângulo-a-triângulo) em TODOS os níveis — unitário (1e-6) e malha kernel (1e-3 float32) |
+
+Critérios de aceitação todos cobertos: Σ==líquida · zero degenerados · ∩furos nula · fora-do-exterior não · **sem sobreposição** · normais +Y · determinismo · **falhas explícitas**.
+
+###4. Gates Round 4.1.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **83/83** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test25 + topSurface.test10)
+- `npm run test` → **248/249, 22 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **992 ms, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+- Os testes R4.1–R4.5 originais continuam verdes (não enfraquecidos — só reescritos para a união `ok`).
+
+###5. Limitações explícitas (o algoritmo diz onde chega)
+- `EARCLIP_IMPOSSIBLE` é o caminho de segurança para entradas que violam o teorema das duas orelhas em vírgula-flutuante (auto-interseções com área não-nula não construídas como caso de teste — o bowtie de área nula é apanhado antes, em `INVALID_INPUT`); não exercitado por entradas válidas, como previsto pelo teorema.
+- Ponte por busca exaustiva O(V²·arestas) — escala de prova; interseção par-a-par O(T²) com recorte convexo — dezenas de triângulos.
+- Teste de ∩furos assume furos convexos (os de prova são); furo côncavo exigirá interseção polígono–polígono na validação final da Round 4.
+- Continua NÃO implementado: paredes, estratos, underside, colisão, adaptador BufferGeometry, capturas visuais (itens2–6 da sequência).
+
+###6. Estado final Round 4.1.1
+A triangulação **nunca ignora um furo, nunca emite triângulos não provados e nunca esconde uma falha** — limites tornados explícitos em tipos, erros e testes. Aguarda revisão do dono antes da **Round 4.2 (paredes laterais)**.
