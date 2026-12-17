@@ -18,7 +18,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { WorldKernel } from './WorldKernel';
-import { selectAlternative } from './coAuthor';
+import { proposeAlternatives, selectAlternative } from './coAuthor';
 import { strataForMaterial } from './platformPlan';
 
 const QUAD = (x0: number, z0: number, x1: number, z1: number) => [
@@ -369,5 +369,235 @@ describe('R3.10 · Validadores separados: topologia válida ≠ mundo coerente',
     expect(k.validateBoundaries().valid).toBe(true);
     expect(k.validateAuthority().valid).toBe(true);
     expect(k.validateWorld().valid).toBe(true);
+  });
+});
+
+/* ─────────────── ROUND 3.1 — integridade final (auditoria) ─────────────── */
+
+describe('R3.11 · Vazio forbidden com protectedVoid:false → SPEC_INVALID', () => {
+  it('contradição rejeitada ANTES do DCEL (nunca criação aceita + mundo inválido)', () => {
+    const k = new WorldKernel({ seed: 515 });
+    const bad = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
+      protectedVoid: false, // espelho contraditório — proibido
+    });
+    expect(bad.ok).toBe(false);
+    expect(bad.reason).toBe('SPEC_INVALID');
+    expect(bad.explain).toContain('contradiz');
+    expect(k.validateTopology().regionCount).toBe(0); // DCEL intocado
+    expect(k.validate().valid).toBe(true); // mundo vazio, nada pendente
+
+    // a forma coerente continua a funcionar (espelho DERIVADO do occupancy)
+    const good = k.createRegion({
+      ring: QUAD(6, 0, 10, 4),
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
+    });
+    expect(good.ok).toBe(true);
+    expect(k.getLogical(good.affected[0])?.protectedVoid).toBe(true);
+    expect(k.validateAuthority().valid).toBe(true);
+    expect(k.validate().valid).toBe(true);
+  });
+});
+
+describe('R3.12 · Lista de candidatos vazia → NO_CANDIDATES sem exceção', () => {
+  it('proposeFill([]) e proposeAlternatives([]) devolvem resposta explícita', () => {
+    const k = new WorldKernel({ seed: 516 });
+    const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+    const version = k.worldVersion;
+
+    const r = k.proposeFill(a.affected[0], { input: { candidates: [] } });
+    expect(r.reason).toBe('NO_CANDIDATES');
+    expect(r.coherent).toBe(false);
+    expect(r.alternatives).toEqual([]);
+    expect(r.proposal).toBeUndefined(); // sem proposta a guardar
+    expect(r.explain).toContain('NO_CANDIDATES');
+    expect(Number.isFinite(r.entropy.shannonUncertainty)).toBe(true);
+    expect(Number.isFinite(r.entropy.structuralCoherence)).toBe(true);
+    expect(k.worldVersion).toBe(version); // sem alterações ao mundo
+
+    // caminho direto do módulo também não lança
+    const direct = proposeAlternatives({
+      candidates: [],
+      context: { neighborMaterials: [], allCandidateMaterials: [] },
+      temperature: 1,
+      seed: 1,
+    });
+    expect(direct.coherent).toBe(false);
+    expect(direct.alternatives).toEqual([]);
+    expect(direct.explain).toContain('NO_CANDIDATES');
+    expect(() => selectAlternative(direct.alternatives, 1)).toThrow();
+  });
+});
+
+describe('R3.13 · Ciclo proposal-only completo: proposta → escolha → reavaliação → commit', () => {
+  it('direto continua recusado; confirmFillProposal efetiva fill_sand com reavaliação', () => {
+    const k = new WorldKernel({ seed: 517 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+    k.createRegion({ ring: QUAD(4, 0, 8, 4), material: 'grass' });
+
+    // atribuição direta continua recusada — o ciclo é fechado
+    const direct = k.assignMaterial(v.affected[0], 'sand');
+    expect(direct.ok).toBe(false);
+    expect(direct.reason).toBe('VOID_PROPOSAL_ONLY');
+
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.proposal).toBeDefined();
+    expect(p.proposal?.regionId).toBe(v.affected[0]);
+    expect(p.proposal?.worldVersion).toBe(k.worldVersion);
+    expect(p.proposal?.alternatives.length).toBeGreaterThan(1);
+    const alt = p.alternatives.find((x) => x.id === 'fill_sand');
+    expect(alt?.eligible).toBe(true);
+    // a PROPOSTA não mutou nada
+    expect(k.getLogical(v.affected[0])?.occupancy.kind).toBe('void');
+    const versionBefore = k.worldVersion;
+
+    const conf = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(conf.ok).toBe(true);
+    expect(conf.intent).toBe('confirm_fill');
+    expect(conf.provenance).toEqual({ before: versionBefore, after: k.worldVersion });
+    expect(k.worldVersion).toBe(versionBefore + 1);
+    const log = k.getLogical(v.affected[0])!;
+    expect(log.occupancy).toEqual({ kind: 'solid', material: 'sand' });
+    expect(log.material).toBe('sand');
+    expect(k.getVisual(v.affected[0])?.strata).toEqual(strataForMaterial('sand'));
+    expect(k.getCollision(v.affected[0])?.walkableTop).toBe(true);
+    expect(k.validate().valid).toBe(true);
+    expect(conf.explain).toContain('reavaliada');
+
+    // proposta desconhecida → NO_PROPOSAL (nunca exceção)
+    const nope = k.confirmFillProposal({
+      proposalId: 'fill_prop_999',
+      alternativeId: 'fill_sand',
+    });
+    expect(nope.ok).toBe(false);
+    expect(nope.reason).toBe('NO_PROPOSAL');
+  });
+});
+
+describe('R3.14 · Mundo mudou depois da proposta → PROPOSAL_STALE, sem mutação', () => {
+  it('reavaliação deteta candidato ilegível e nada é efetivado', () => {
+    const k = new WorldKernel({ seed: 518 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+    const a = k.createRegion({ ring: QUAD(4, 0, 8, 4), material: 'grass' });
+
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.alternatives.find((x) => x.id === 'fill_grass')?.eligible).toBe(true);
+
+    // o mundo muda: a vizinha passa a água (relva|água = ilegal para fill_grass)
+    const change = k.assignMaterial(a.affected[0], 'water');
+    expect(change.ok).toBe(true);
+    const snapAfterChange = k.snapshotState();
+    const versionAfterChange = k.worldVersion;
+
+    const conf = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_grass',
+    });
+    expect(conf.ok).toBe(false);
+    expect(conf.reason).toBe('PROPOSAL_STALE');
+    expect(conf.explain).toContain('obsoleta');
+    expect(conf.explain).toContain('fill_grass');
+    expect(conf.provenance).toBeUndefined(); // não houve mutação
+    expect(k.worldVersion).toBe(versionAfterChange);
+    expect(k.snapshotState()).toBe(snapAfterChange);
+    expect(k.getLogical(v.affected[0])?.occupancy.kind).toBe('void'); // continua proposta
+    expect(k.validate().valid).toBe(true);
+  });
+});
+
+describe('R3.15 · Vazio forbidden: recusa absoluta mesmo com proposta', () => {
+  it('confirmar qualquer alternativa de vazio protegido → VOID_PROTECTED, sem mutação', () => {
+    const k = new WorldKernel({ seed: 519 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
+    });
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.proposal).toBeDefined();
+    const snap = k.snapshotState();
+    const version = k.worldVersion;
+
+    const fill = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(fill.ok).toBe(false);
+    expect(fill.reason).toBe('VOID_PROTECTED');
+    expect(fill.explain).toContain('Recusa absoluta');
+
+    // ABSOLUTA: nem "manter aberto" passa — nenhuma operação de confirmação
+    const keep = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'keep_open',
+    });
+    expect(keep.ok).toBe(false);
+    expect(keep.reason).toBe('VOID_PROTECTED');
+
+    expect(k.snapshotState()).toBe(snap);
+    expect(k.worldVersion).toBe(version);
+    expect(k.getLogical(v.affected[0])?.occupancy.kind).toBe('void');
+    expect(k.validate().valid).toBe(true);
+  });
+});
+
+describe('R3.16 · PlatformPlan completo (preparação Round 4)', () => {
+  it('plano carrega furos, área LÍQUIDA, elevação e camada — determinístico', () => {
+    const k = new WorldKernel({ seed: 520 });
+    // donut (anéis na convenção do backend: exterior CW, furo CCW)
+    const donut = k.createRegion({
+      ring: [
+        { x: 0, z: 0 },
+        { x: 0, z: 10 },
+        { x: 10, z: 10 },
+        { x: 10, z: 0 },
+      ],
+      holes: [
+        [
+          { x: 3, z: 3 },
+          { x: 7, z: 3 },
+          { x: 7, z: 7 },
+          { x: 3, z: 7 },
+        ],
+      ],
+      material: 'grass',
+      baseY: 0.5,
+      topY: 2,
+    });
+    expect(donut.ok).toBe(true);
+
+    const plan = k.planPlatform(donut.affected[0]);
+    expect('ok' in plan).toBe(false);
+    if (!('ok' in plan)) {
+      expect(plan.outerRing).toHaveLength(4);
+      expect(plan.holes).toHaveLength(1);
+      expect(plan.holes[0]).toHaveLength(4);
+      expect(plan.elevation).toEqual({ baseY: 0.5, topY: 2 });
+      expect(plan.layer).toBe(0);
+      // ÁREA LÍQUIDA:100 −16 =84 (furos não contam para a superfície)
+      expect(plan.areaSqMeters).toBeCloseTo(84, 3);
+      expect(plan.vertexCount).toBe(4);
+      expect(plan.overhangMeters).toBeGreaterThan(0);
+      expect(plan.strata.length).toBeGreaterThanOrEqual(2);
+      // determinismo: mesmo plano byte-a-byte
+      const again = k.planPlatform(donut.affected[0]);
+      expect(JSON.stringify(again)).toBe(JSON.stringify(plan));
+    }
+    // sem furos: área = exterior (compat D5)
+    const solid = k.createRegion({ ring: QUAD(20, 0, 24, 4), material: 'dirt' });
+    const solidPlan = k.planPlatform(solid.affected[0]);
+    if (!('ok' in solidPlan)) {
+      expect(solidPlan.holes).toEqual([]);
+      expect(solidPlan.areaSqMeters).toBeCloseTo(16, 3);
+    }
   });
 });
