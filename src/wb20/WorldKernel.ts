@@ -26,7 +26,7 @@ import {
   type CoAuthorResult,
 } from './coAuthor';
 import { computeImpact } from './impact';
-import { planPlatform } from './platformPlan';
+import { planPlatform, strataForMaterial } from './platformPlan';
 import type {
   CollisionShape,
   LogicalOccupancy,
@@ -63,10 +63,79 @@ export class WorldKernel {
   private readonly collisions = new Map<RegionId, CollisionShape>();
   private seq = 0;
   private lastReport?: OperationReport;
+  /** Contador de mutações (diagnóstico de propostas Q-002: "o mundo mudou?"). */
+  private version = 0;
 
   constructor(options: WorldKernelOptions = {}) {
     this.seed = options.seed ?? 42;
     this.topology = new HalfEdgeTopology(options.bucketSizeMeters ?? 4.0);
+  }
+
+  /** Versão monotónica do estado — incrementa em CADA mutação efetiva. */
+  get worldVersion(): number {
+    return this.version;
+  }
+
+  /**
+   * Assinatura de estado fronteiriço (anel externo + vizinhos por aresta)
+   * — base para propagar dependênciAS INDIRETAS: quem teve a aresta
+   * dividida (T-junction) ou o conjunto de fronteiras alterado mudou de
+   * estado mesmo sem ser o alvo direto da operação.
+   */
+  private stateSignature(): Map<RegionId, string> {
+    const m = new Map<RegionId, string>();
+    for (const r of this.topology.getAllRegions()) {
+      m.set(
+        r.id,
+        JSON.stringify({
+          ring: this.topology.getRegionOuterRingXZ(r.id),
+          neighbors: [...this.topology.findEdgeNeighbors(r.id)].sort(),
+        }),
+      );
+    }
+    return m;
+  }
+
+  /**
+   * Regiões (restantes) cujo estado fronteiriço mudou face à assinatura
+   * anterior. `ringSplit` = anel alterado (arestas divididas);
+   * `all` = anel OU conjunto de vizinhos alterado.
+   */
+  private stateChangedAfter(
+    before: Map<RegionId, string>,
+    exclude?: RegionId,
+  ): { ringSplit: RegionId[]; all: RegionId[] } {
+    const ringSplit: RegionId[] = [];
+    const all: RegionId[] = [];
+    for (const [id, sig] of before) {
+      if (id === exclude) continue;
+      const ring = this.topology.getRegionOuterRingXZ(id);
+      if (!ring) continue; // removida
+      const prev = JSON.parse(sig) as { ring: unknown; neighbors: RegionId[] };
+      const ringNow = JSON.stringify(ring);
+      const ringChanged = ringNow !== JSON.stringify(prev.ring);
+      const neighborsChanged =
+        JSON.stringify([...this.topology.findEdgeNeighbors(id)].sort()) !==
+        JSON.stringify(prev.neighbors);
+      if (ringChanged) ringSplit.push(id);
+      if (ringChanged || neighborsChanged) all.push(id);
+    }
+    return { ringSplit, all };
+  }
+
+  /**
+   * Fronteira de paragem: vizinhos (por aresta) das regiões afetadas cujo
+   * estado NÃO mudou — a consequência real chegou até aqui e parou.
+   */
+  private frontierFrom(affected: Iterable<RegionId>): RegionId[] {
+    const affectedSet = new Set(affected);
+    const frontier = new Set<RegionId>();
+    for (const id of affectedSet) {
+      for (const n of this.topology.findEdgeNeighbors(id)) {
+        if (!affectedSet.has(n)) frontier.add(n);
+      }
+    }
+    return [...frontier];
   }
 
   /* ─────────────────── Criação / remoção (intenção) ─────────────────── */
@@ -74,6 +143,7 @@ export class WorldKernel {
   createRegion(spec: RegionSpec): OperationReport {
     const t0 = performance.now();
     const beforeIds = this.topology.getAllRegions().map((r) => r.id);
+    const stateBefore = this.stateSignature();
     const baseY = spec.baseY ?? 0;
     const topY = spec.topY ?? baseY + 1;
 
@@ -108,6 +178,15 @@ export class WorldKernel {
     const region = res.value;
     this.materials.set(region.id, spec.material);
 
+    // Dependências INDIRETAS: vértices da nova região pousados no interior
+    // de arestas existentes dividem essas arestas com os donos, e toda a
+    // nova fronteira altera os vizinhos — todos mudaram de estado e têm de
+    // constar como afetados (não "preservados").
+    const changed = this.stateChangedAfter(stateBefore);
+    const affected = [region.id, ...changed.all];
+    const frontier = this.frontierFrom(affected);
+    this.version++;
+
     const plan = planPlatform(this.topology, region.id, { material: spec.material });
     const visual: VisualGeometry = {
       regionId: region.id,
@@ -124,14 +203,21 @@ export class WorldKernel {
       clearanceMeters: 1.5,
     });
 
+    const preservedCount = beforeIds.filter((id) => !affected.includes(id)).length;
+    const indirect =
+      changed.ringSplit.length > 0
+        ? `; dependência indireta: ${changed.ringSplit.join(', ')} tiveram arestas divididas`
+        : changed.all.length > 0
+          ? `; dependência indireta: ${changed.all.join(', ')} passaram a fazer fronteira`
+          : '';
     return this.finish({
       intent: 'create_region',
       ok: true,
-      affected: [region.id],
-      preserved: beforeIds,
-      propagationStoppedAt: [],
+      affected,
+      preserved: beforeIds.filter((id) => !affected.includes(id)),
+      propagationStoppedAt: frontier,
       costMs,
-      explain: `Região "${region.id}" criada (${spec.material}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0}); ${beforeIds.length} regiões existentes preservadas.`,
+      explain: `Região "${region.id}" criada (${spec.material}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0})${indirect}; ${preservedCount} regiões existentes preservadas${frontier.length > 0 ? `; fronteira de paragem: ${frontier.join(', ')}` : ''}.`,
     });
   }
 
@@ -141,6 +227,7 @@ export class WorldKernel {
   ): OperationReport {
     const t0 = performance.now();
     const allBefore = this.topology.getAllRegions().map((r) => r.id);
+    const stateBefore = this.stateSignature();
     if (!this.topology.getRegion(regionId)) {
       return this.finish({
         intent: 'remove_region',
@@ -153,8 +240,6 @@ export class WorldKernel {
         explain: `Região "${regionId}" não encontrada — nada foi alterado.`,
       });
     }
-    const neighbors = this.topology.findEdgeNeighbors(regionId);
-
     const res = this.topology.removeRegion(regionId); // respectLocks por defeito
     const costMs = performance.now() - t0;
     if (!res.ok) {
@@ -173,18 +258,26 @@ export class WorldKernel {
     this.materials.delete(regionId);
     this.visuals.delete(regionId);
     this.collisions.delete(regionId);
+    this.version++;
 
+    // Dependências INDIRETAS: os vizinhos de aresta perdem o twin partilhado
+    // (a aresta passa a ser fronteira com o vazio) — o estado deles MUDA
+    // (não são "preservados"). A consequência segue pelos estados alterados
+    // e para na primeira fronteira inalterada (sem raio fixo, sem auto-fill).
+    const changedRemaining = this.stateChangedAfter(stateBefore, regionId).all;
+    const affected = [regionId, ...changedRemaining];
+    const frontier = this.frontierFrom(changedRemaining);
     const afterIds = this.topology.getAllRegions().map((r) => r.id);
+    const preserved = afterIds.filter((id) => !affected.includes(id));
+
     return this.finish({
       intent: options.intentional === false ? 'remove_region' : 'remove_region_intencional',
       ok: true,
-      affected: [regionId],
-      preserved: afterIds,
-      // Vizinhos tiveram fronteira alterada mas mantêm-se íntegros:
-      // nada é reconstruído, nada é reenchido — o vazio é decisão.
-      propagationStoppedAt: neighbors,
+      affected,
+      preserved,
+      propagationStoppedAt: frontier,
       costMs,
-      explain: `Remoção ${options.intentional === false ? '' : 'intencional '}de "${regionId}": ${neighbors.length} vizinho(s) avaliado(s) e preservados sem reconstrução; vazio NÃO preenchido (auto-fill proibido).`,
+      explain: `Remoção ${options.intentional === false ? '' : 'intencional '}de "${regionId}": ${changedRemaining.length} vizinho(s) com estado fronteiriço alterado por dependência indireta; ${frontier.length} fronteira(s) avaliadas e inalteradas; nada é reconstruído — o vazio fica NÃO preenchido (auto-fill proibido).`,
     });
   }
 
@@ -209,6 +302,19 @@ export class WorldKernel {
     const before = new Map(this.materials);
     this.materials.set(regionId, material);
     const after = new Map(this.materials);
+    this.version++;
+
+    // Sincronização dos três estratos (WB20-03 #2): material lógico,
+    // geometria visual (estratos canónicos do material) e colisão
+    // (caminhabilidade) mudam de forma COORDENADA — nunca só o mapa lógico.
+    const visual = this.visuals.get(regionId);
+    if (visual) {
+      visual.strata = strataForMaterial(material);
+    }
+    const collision = this.collisions.get(regionId);
+    if (collision) {
+      collision.walkableTop = material !== 'water';
+    }
 
     const impact = computeImpact(this.topology, [regionId], before, after);
     const validation = this.topology.validateTopology();
@@ -390,11 +496,64 @@ export class WorldKernel {
 
   /* ─────────────────── Validação & determinismo ─────────────────── */
 
-  validate(): TopologyValidationReport {
-    return this.topology.validateTopology();
+  /**
+   * Validação SEMÂNTICA (separada da topológica — WB20-03 #4):
+   * coerência entre os três estratos. A topologia pode estar perfeita
+   * enquanto os estratos estão dessincronizados — por isso são relatórios
+   * DISTINTOS e só o combinador `validate()` os funde em `valid`.
+   */
+  validateSemantics(): { valid: boolean; problems: string[] } {
+    const problems: string[] = [];
+    const materialIds = new Set(this.materials.keys());
+    for (const id of materialIds) {
+      const material = this.materials.get(id);
+      if (!material) {
+        problems.push(`${id}: sem material lógico`);
+        continue;
+      }
+      const visual = this.visuals.get(id);
+      const collision = this.collisions.get(id);
+      if (!visual) {
+        problems.push(`${id}: sem estrato visual`);
+      } else if (
+        JSON.stringify(visual.strata) !== JSON.stringify(strataForMaterial(material))
+      ) {
+        problems.push(`${id}: visual.strata dessincronizado do material lógico=${material}`);
+      }
+      if (!collision) {
+        problems.push(`${id}: sem estrato de colisão`);
+      } else if (collision.walkableTop !== (material !== 'water')) {
+        problems.push(`${id}: walkableTop=${collision.walkableTop} incoerente com material=${material}`);
+      }
+    }
+    for (const id of this.visuals.keys()) {
+      if (!materialIds.has(id)) problems.push(`${id}: órfã no estrato visual`);
+    }
+    for (const id of this.collisions.keys()) {
+      if (!materialIds.has(id)) problems.push(`${id}: órfã no estrato de colisão`);
+    }
+    return { valid: problems.length === 0, problems };
   }
 
-  /** Alias explícito (mesmo contrato do backend) para uso em cenários/sensores. */
+  /**
+   * Validação COMBINADA: topológica (DCEL) + semântica (estratos).
+   * Mantém o shape de `TopologyValidationReport` para compatibilidade
+   * (`.valid`, `.regionCount`) mas `valid` exige AMBAS — e `.semantics`
+   * deixa a separação explícita.
+   */
+  validate(): TopologyValidationReport & {
+    semantics: { valid: boolean; problems: string[] };
+  } {
+    const topology = this.topology.validateTopology();
+    const semantics = this.validateSemantics();
+    return {
+      ...topology,
+      semantics,
+      valid: topology.valid && semantics.valid,
+    };
+  }
+
+  /** Alias explícito (mesmo contrato do backend): SÓ a topologia. */
   validateTopology(): TopologyValidationReport {
     return this.topology.validateTopology();
   }

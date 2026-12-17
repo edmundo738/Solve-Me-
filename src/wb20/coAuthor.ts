@@ -58,7 +58,10 @@ export const materialTransitionRule: Rule = {
   id: 'material_transition',
   description: 'Materiais vizinhos devem ter transição natural (ex.: água só com areia)',
   evaluate(ctx: RuleContext): { satisfied: boolean; weight: number; note?: string } {
-    if (!ctx.candidateMaterial || ctx.voidContext) {
+    // Contexto de vazio NÃO desativa a regra (WB20-03 #3): um vazio junto
+    // de materiais incompatíveis continua a ter de os respeitar — preenchido
+    // ou não, a fronteira tem de ser coerente.
+    if (!ctx.candidateMaterial) {
       return { satisfied: true, weight: 1 };
     }
     const bad = ctx.neighborMaterials.filter(

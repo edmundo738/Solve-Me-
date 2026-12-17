@@ -35,6 +35,11 @@ const STRATA_BY_MATERIAL: Record<MaterialId, StrataLayer[]> = {
   ],
 };
 
+/** Estratos canônicos de um material (cópia nova — fonte única). */
+export function strataForMaterial(material: MaterialId): StrataLayer[] {
+  return STRATA_BY_MATERIAL[material].map((s) => ({ ...s }));
+}
+
 function signedAreaXZ(ring: { x: number; z: number }[]): number {
   let sum = 0;
   for (let i = 0; i < ring.length; i++) {
@@ -128,7 +133,7 @@ export function planPlatform(
     centroid: { x: round3(centroid.x), z: round3(centroid.z) },
     equivalentSideMeters: round3(Math.sqrt(Math.max(area, 1e-6))),
     vertexCount: outline.length,
-    strata: STRATA_BY_MATERIAL[material].map((s) => ({ ...s })),
+    strata: strataForMaterial(material),
     overhangMeters: overhang,
     // silhueta: seed da região + perímetro arredondado → variação estável
     silhouetteSeed: (hashString(regionId) ^ Math.round(perim * 1000)) >>> 0,
