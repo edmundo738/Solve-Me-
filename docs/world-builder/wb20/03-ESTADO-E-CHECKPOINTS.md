@@ -346,3 +346,39 @@ RegionAuthority = {locked, autoAdapt, owner:'designer'|'generator'}
 
 ###8. Estado final Round 3
 As3 brechas + os6 bypasses adicionais estão fechados e provados; ocupação/autoridade formalizadas com migração compatível; transacionalidade com rollback; obrigações antes das probabilidades; validadores separados. **Editor, malha3D e WFC continuam NÃO avançados** — próximas rondas aguardam direção do proprietário.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 3.1 — Integridade final + preparação da Round 4
+
+**Data:** 2026-12-12 · **Branch:** `arena/fb6ce274-solve-me` · **Regra:** Round 4 (malha) só começa depois de a Round 3.1 estar aprovada.
+
+###1. Fase A — as3 lacunas da auditoria estática
+| Lacuna (auditoria) | Correção | Prova |
+|---|---|---|
+| Vazio `fillPolicy:'forbidden'` aceitava `protectedVoid:false` (espelho contraditório → criação aceita + mundo inválido) | `resolveOccupancy` recusa a contradição ANTES do DCEL; `protectedVoid` DERIVADO do `fillPolicy` (o occupancy é a fonte de verdade) | **R3.11**: `SPEC_INVALID`, `regionCount=0`, mundo válido; forma coerente continua a funcionar com espelho derivado |
+| `proposeAlternatives([])`/`proposeFill({candidates:[]})` → `scored[0]` indefinido → exceção em caminho público | Guarda explícito: `alternatives:[]`, `coherent:false`, entropia finita zerada, `reason:'NO_CANDIDATES'`, sem mutação, sem proposta guardada | **R3.12**: resposta explícita nos dois caminhos, `worldVersion` intacto, `selectAlternative` também não lança |
+| `proposal-only` proibia o assign direto mas não tinha ciclo de confirmação (propor sem concluir) | **`FillProposal{id, regionId, worldVersion, alternatives}`** guardada com o contexto (candidatos+voidContext); **`confirmFillProposal({proposalId, alternativeId})`**: existe a proposta? região existe? `forbidden`→**recusa absoluta**; `keep_open`→`KEPT_OPEN` sem mutação; **reavaliação do estado atual** (filosofia de `confirmConnectionProposal`); elegível+coerente? senão `PROPOSAL_STALE`; autoridade/no-op; **núcleo transacional partilhado** (`transactionalAssign` extraído do `assignMaterial`) → rollback ou commit atómico com `provenance` | **R3.13** (direto continua `VOID_PROPOSAL_ONLY`; confirmação efetiva `fill_sand` com proveniência+estratos+validação; id desconhecido→`NO_PROPOSAL`) · **R3.14** (mundo muda vizinha→água: `PROPOSAL_STALE`, snapshot e versão intactos, vazio continua proposta) · **R3.15** (`VOID_PROTECTED` absoluto para `fill_sand` E `keep_open`, sem mutação) |
+
+###2. Fase B — preparação da geometria Round 4 (SEM malha)
+- **`PlatformPlan` completo** (contrato + implementação): `layer`, `elevation{baseY,topY}`, `outerRing`, `holes` (via `getRegionHolesRingsXZ`), `areaSqMeters` passa a ser **LÍQUIDA** (exterior − furos), `outline` mantido como alias, `centroid` documentado como APENAS referência (**não é garantia de interior em côncavos**). Campos antigos mantidos — consumidores (kernel/D5) inalterados.
+- **`src/wb20/meshContracts.ts`** (só tipos + estratégia, zero implementação): `PlatformMeshBuilder` + sub-construtores (`TopSurfaceBuilder`, `SideWallBuilder`, `StrataBandBuilder`, `UndersideBuilder`, `CollisionProxyBuilder`), `MeshData` puro (positions/indices/uvs/normais, independente de Three.js), `CollisionProxy` **nasce do footprint lógico com `overhangMeters:0`**, tabela de critérios de aprovação da Round 4 (área, anti-degenerado, furos, normais, silhueta, colisão, determinismo, visual).
+- Estratégia documentada: Earcut/constrained (NUNCA leque do centroide), paredes com orientação DCEL (exterior CW/furo CCW — convenção do backend validada pelo caso donut), bandas por recorte, overhang só visual, água fora da1.ª prova.
+- **Teste da preparação**: **R3.16** — donut com furo: `holes=1`, `areaSqMeters=84` (100−16), `elevation={0.5,2}`, `layer=0`, plano byte-idêntico em repetição; sólido sem furos `holes=[]` e área=16 (compat D5).
+
+###3. Gates Round 3.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **68/68** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test20),4 ficheiros
+- `npm run test` → **233/234,21 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **915 ms, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+- Testes existentes NÃO enfraquecidos; nenhuma mudança visual de comportamento (evidências Round 2 continuam corretas).
+
+###4. Limitações descobertas nesta ronda
+- O `centroid` do plano é computado do anel exterior — em polígonos côncavos pode cair FORA; a Round 4 não pode usá-lo como oráculo de interior (point-in-polygon/earcut obrigatórios).
+- `equivalentSideMeters` passou a derivar da área líquida (comportamento idêntico sem furos).
+- Confirmações de propostas ficam registadas num mapa do kernel (sem expiração) — para mundos longos pode acumular entradas; limite/ciclo de vida é decisão futura.
+- `proposal.worldVersion` é diagnóstico; o detector real de obsolescência continua a ser a REAVALIAÇÃO (doutrina Q-002).
+
+###5. Estado final Round 3.1
+As3 lacunas fechadas com testes R3.11–R3.16; ciclo proposal-only completo (propor→escolher→reavaliar→confirmar transacionalmente); `PlatformPlan` pronto para construção independente; contrato do `PlatformMeshBuilder` fixado. **Round 4 (malha), editor, WFC e slots continuam NÃO iniciados** — aguardam aprovação desta ronda.
