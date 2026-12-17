@@ -25,8 +25,10 @@ import {
   type CoAuthorInput,
   type CoAuthorResult,
 } from './coAuthor';
-import { computeImpact } from './impact';
 import { planPlatform, strataForMaterial } from './platformPlan';
+
+/** Materiais sólidos admitidos em adaptação automática (água = edição explícita). */
+const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
 import type {
   CollisionShape,
   LogicalOccupancy,
@@ -299,38 +301,131 @@ export class WorldKernel {
       });
     }
 
-    const before = new Map(this.materials);
     this.materials.set(regionId, material);
-    const after = new Map(this.materials);
     this.version++;
+    this.syncStrata(regionId, material);
 
-    // Sincronização dos três estratos (WB20-03 #2): material lógico,
-    // geometria visual (estratos canónicos do material) e colisão
-    // (caminhabilidade) mudam de forma COORDENADA — nunca só o mapa lógico.
-    const visual = this.visuals.get(regionId);
-    if (visual) {
-      visual.strata = strataForMaterial(material);
-    }
-    const collision = this.collisions.get(regionId);
-    if (collision) {
-      collision.walkableTop = material !== 'water';
+    /* Cascata de ADAPTAÇÕES por dependências indiretas (WB20-03 —
+       auditoria B): a mudança real do seed altera fronteiras; cada região
+       atingida é REAVALIADA pela co-autoria e EFETIVAMENTE adaptada quando
+       a composição ótima difere do estado atual; a cadeia para onde a
+       consequência deixa de mudar estado (ou encontra região bloqueada).
+       O seed nunca é re-adaptado (edição explícita do designer é final). */
+    const affected = new Set<RegionId>([regionId]);
+    const changed = new Set<RegionId>([regionId]);
+    const adapted: RegionId[] = [];
+    const stopped = new Set<RegionId>();
+    const conflictNotes: string[] = [];
+    const queue: RegionId[] = [regionId];
+
+    while (queue.length > 0) {
+      const cur = queue.shift() as RegionId;
+      const curChanged = changed.has(cur);
+      for (const n of this.topology.findEdgeNeighbors(cur)) {
+        if (affected.has(n)) continue;
+        if (!curChanged) {
+          // `cur` foi avaliada mas NÃO mudou → a consequência não chega aqui
+          stopped.add(n);
+          continue;
+        }
+        // fronteira (cur,n) mudou de verdade → n é afetada e avaliada
+        affected.add(n);
+        queue.push(n);
+        const regN = this.topology.getRegion(n);
+        const curMat = this.materials.get(n);
+        if (!regN || !curMat) {
+          stopped.add(n);
+          continue;
+        }
+        if (regN.locked || regN.protectedVoid) {
+          stopped.add(n); // bloqueada: sem tocar — consequência para aqui
+          continue;
+        }
+        const decision = this.adaptMaterialDecision(n, curMat);
+        if (!decision.coherent) {
+          stopped.add(n);
+          conflictNotes.push(`${n}: ${decision.note ?? 'sem alternativa coerente'}`);
+          continue;
+        }
+        if (decision.next !== curMat) {
+          this.materials.set(n, decision.next);
+          this.syncStrata(n, decision.next);
+          adapted.push(n);
+          changed.add(n);
+        } else {
+          stopped.add(n); // adaptação avaliada, sem mudança → cadeia termina
+        }
+      }
     }
 
-    const impact = computeImpact(this.topology, [regionId], before, after);
     const validation = this.topology.validateTopology();
     const costMs = performance.now() - t0;
-
-    const preserved = allBefore.filter((id) => !impact.affected.includes(id));
+    const affectedList = [...affected];
+    const preserved = allBefore.filter((id) => !affected.has(id));
+    const adaptedDesc =
+      adapted.length > 0
+        ? adapted.map((id) => `${id}→${this.materials.get(id)}`).join(', ')
+        : 'nenhuma (estado atual já era o ótimo)';
+    const conflictDesc =
+      conflictNotes.length > 0 ? ` Conflitos reportados: ${conflictNotes.join('; ')}.` : '';
     return this.finish({
       intent: 'assign_material',
       ok: validation.valid,
       reason: validation.valid ? undefined : 'TOPOLOGY_INVARIANT_FAILED',
-      affected: impact.affected,
+      affected: affectedList,
       preserved,
-      propagationStoppedAt: impact.frontier,
+      propagationStoppedAt: [...stopped],
+      adapted,
       costMs,
-      explain: `Material de "${regionId}" → ${material}. Consequências reais: ${impact.affected.length} região(ões) afetada(s); propagação parou em ${impact.frontier.length} fronteira(s) inalterada(s); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.`,
+      explain: `Material de "${regionId}" → ${material}. Adaptações em cascata: ${adaptedDesc}; consequências reais: ${affectedList.length} região(ões) afetada(s); propagação parou em ${stopped.size} (avaliação sem mudança ou fronteira inalterada); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.${conflictDesc}`,
     });
+  }
+
+  /**
+   * Decisão de adaptação de composição para uma região atingida pela
+   * cascata: co-autoria determinística sobre os materiais SÓLIDOS (água
+   * só entra por edição explícita do designer), com ESTABILIDADE — se o
+   * material atual empatar no score com o melhor candidato, mantém-se.
+   */
+  private adaptMaterialDecision(
+    regionId: RegionId,
+    current: MaterialId,
+  ): { next: MaterialId; coherent: boolean; note?: string } {
+    const neighborMaterials = this.topology
+      .findEdgeNeighbors(regionId)
+      .map((id) => this.materials.get(id))
+      .filter((m): m is MaterialId => m !== undefined);
+    const result = coAuthorPropose({
+      candidates: ADAPT_CANDIDATES.map((m) => ({ id: m, label: m, material: m })),
+      context: {
+        neighborMaterials,
+        allCandidateMaterials: ADAPT_CANDIDATES,
+        voidContext: false,
+      },
+      rules: DEFAULT_RULES,
+      temperature: 1,
+      seed: this.seed,
+    });
+    const best = result.alternatives[0];
+    if (!result.coherent || !best) {
+      return { next: current, coherent: false, note: result.explain };
+    }
+    const bestMaterial = ADAPT_CANDIDATES.find((m) => m === best.id);
+    if (!bestMaterial) return { next: current, coherent: true };
+    // estabilidade: empate com o material atual → manter o atual
+    const tied = result.alternatives
+      .filter((a) => a.score === best.score)
+      .map((a) => a.id);
+    if (tied.includes(current)) return { next: current, coherent: true };
+    return { next: bestMaterial, coherent: true };
+  }
+
+  /** Sincroniza os estratos visual + colisão a um novo material. */
+  private syncStrata(regionId: RegionId, material: MaterialId): void {
+    const visual = this.visuals.get(regionId);
+    if (visual) visual.strata = strataForMaterial(material);
+    const collision = this.collisions.get(regionId);
+    if (collision) collision.walkableTop = material !== 'water';
   }
 
   /* ─────────────────── Seleção (faces, arestas, vértices) ─────────────────── */
@@ -415,14 +510,18 @@ export class WorldKernel {
   proposeFill(
     regionId: RegionId,
     options: { voidContext?: boolean; input?: Partial<CoAuthorInput> } = {},
-  ): CoAuthorResult {
+  ): CoAuthorResult & { reason?: string } {
     const t0 = performance.now();
     const neighborMaterials = this.topology
       .findEdgeNeighbors(regionId)
       .map((id) => this.materials.get(id))
       .filter((m): m is MaterialId => m !== undefined);
 
-    const voidContext = options.voidContext ?? false;
+    // WB20-03 (auditoria A): a propriedade protectedVoid da região É
+    // consultada — um vazio protegido força contexto de vazio mesmo que o
+    // chamador não o peça (não dá para "esquecer" a proteção por omissão).
+    const region = this.topology.getRegion(regionId);
+    const voidContext = (options.voidContext ?? false) || region?.protectedVoid === true;
     const candidates = options.input?.candidates ?? [
       { id: 'keep_open', label: 'Manter aberto (decisão do designer)' },
       { id: 'fill_grass', label: 'Preencher com relva', material: 'grass' as MaterialId },
@@ -459,7 +558,7 @@ export class WorldKernel {
       alternatives: result.alternatives,
       explain: result.explain,
     });
-    return result;
+    return { ...result, reason: result.coherent ? undefined : 'NO_COHERENT_ALTERNATIVE' };
   }
 
   /* ─────────────────── Plataforma (Frente B) ─────────────────── */
@@ -531,6 +630,12 @@ export class WorldKernel {
     }
     for (const id of this.collisions.keys()) {
       if (!materialIds.has(id)) problems.push(`${id}: órfã no estrato de colisão`);
+    }
+    // Auditoria (observação4a): o mapa lógico tem de cobrir TODAS as
+    // regiões do DCEL — `topology` é público e uma região criada
+    // direto no backend sem passar pelo kernel não pode passar despercebida.
+    for (const r of this.topology.getAllRegions()) {
+      if (!materialIds.has(r.id)) problems.push(`${r.id}: região DCEL sem material lógico`);
     }
     return { valid: problems.length === 0, problems };
   }

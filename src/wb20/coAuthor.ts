@@ -104,6 +104,17 @@ export const protectedVoidRule: Rule = {
   description: 'Vazio intencional não é preenchido automaticamente',
   evaluate(ctx: RuleContext): { satisfied: boolean; weight: number; note?: string } {
     if (!ctx.voidContext) return { satisfied: true, weight: 1 };
+    // WB20-03 (auditoria A): em contexto de vazio PROTEGIDO, só a alternativa
+    // "manter aberto" (sem material) é recompensada. Candidatos com material
+    // são VIOLADOS — preenchimento indevido não pode ser premiado pela mesma
+    // regra que protege o vazio.
+    if (ctx.candidateMaterial) {
+      return {
+        satisfied: false,
+        weight: 4,
+        note: 'vazio protegido: preenchimento não autorizado',
+      };
+    }
     return { satisfied: true, weight: 4, note: 'vazio preservado como decisão' };
   },
 };

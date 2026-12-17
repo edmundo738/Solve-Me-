@@ -194,6 +194,11 @@ export interface OperationReport {
   preserved: RegionId[];
   /** Regiões avaliadas onde a propagação parou (consequências justificaram parar). */
   propagationStoppedAt: RegionId[];
+  /**
+   * WB20-03: regiões cuja composição foi EFETIVAMENTE adaptada em cascata
+   * (distinto de apenas "afetada" — marcação sem mudança de estado).
+   */
+  adapted?: RegionId[];
   costMs: number;
   entropyBefore?: EntropyReport;
   entropyAfter?: EntropyReport;
