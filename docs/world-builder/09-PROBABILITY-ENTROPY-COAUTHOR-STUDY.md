@@ -91,3 +91,51 @@ Combinando estes quatro pilares no `LocalEntropyWfcDirector.ts` e `WfcSolver.ts`
 2. **Crescimento Biológico Progressivo ("Tempo / Idade" das Regiões):** árvores, relva, erosão nas margens e rochas acumuladas seguem uma curva dependente de condições locais (humidade do eixo `river`, declive, idade/maturidade), sem carimbar florestas idênticas.
 3. **Preview Reversível Antes de Colapsar (*Ghost Diff*):** antes de confirmar o assentamento da entropia local num raio maior, o editor pode mostrar em *preview* o que a vizinhança propõe adaptar (rampas, margens, pilares, árvores), permitindo aceitar ou bloquear regiões com um clique (`locked`).
 4. **Semente + Desempate Determinístico com Anti-Tiling:** manter `frac(posição)` somado à penalidade anti-repetição garante que clicar no mesmo sítio sem mexer em nada é estável, mas expandir uma região nunca produz "papel de parede" repetido.
+---
+
+## 8. Segunda ronda — WFC, reescrita, gramáticas e computação GPU
+
+**Data:** 17 de dezembro de 2026  
+**Estado:** estudo e direção de investigação; não constitui adoção de biblioteca ou decisão irreversível.
+
+### 8.1. Separar a função de cada técnica
+
+- **CSP/WFC:** reduz domínios de possibilidades e escolhe módulos que respeitam contratos de adjacência. É adequado para resolver os módulos dos Generation Slots.
+- **Restrições não locais:** verificam propriedades que não se reduzem à compatibilidade entre vizinhos imediatos, como uma rota conectada entre dois pontos, ausência de ciclos ou separação mínima.
+- **MarkovJunior:** aplica regras ordenadas de reescrita e pode usar inferência para procurar sequências que alcancem um estado futuro observado. É adequado para transformações macro/faseadas; não substitui o sistema de portas dos módulos.
+- **Shape Grammars/L-Systems:** expandem uma forma em subestruturas hierárquicas e repetíveis. São adequadas à construção interna de um asset (ex.: massa principal → suportes → superfície → bordas → detalhes).
+- **Cellular Automata/Blue Noise:** ajudam a simular processos locais e distribuir variação/elementos orgânicos; não definem sozinhos a topologia de gameplay.
+- **Dual Contouring/Marching Cubes:** extraem superfícies de campos ou volumes; são técnicas geométricas, não solvers de compatibilidade.
+- **WebGPU/compute shaders:** aceleram tarefas com grande paralelismo uniforme; não substituem automaticamente raciocínio sobre grafo, backtracking e decisões ramificadas.
+
+### 8.2. Hierarquia de autoridade e incerteza
+
+A ordem de resolução continua a ser:
+
+1. **Regras duras:** locks, decisões explícitas, vazios protegidos, limites de gameplay, colisão, suporte e interfaces obrigatórias.
+2. **Restrições de composição:** compatibilidade das portas, continuidade, relações estruturais e regras não locais (por exemplo, uma rota necessária).
+3. **Preferências suaves:** materiais, bioma, variação, repetição, qualidade de composição e preferências estéticas.
+4. **Escolha probabilística:** apenas entre candidatos que sobreviveram às regras duras e às restrições necessárias.
+
+A entropia de Shannon mede a incerteza da distribuição de candidatos. Não mede naturalidade, beleza, segurança estrutural ou qualidade do gameplay. Esses objetivos continuam separados em métricas próprias. Temperatura de inferência de MarkovJunior, softmax do co-author e entropia de Shannon também não são a mesma grandeza.
+
+### 8.3. Aplicação localizada
+
+Uma edição em A deve atualizar os slots e relações cuja validade depende efetivamente de A. O solver pode propagar restrições ao longo das portas/dependências e parar quando os domínios deixam de mudar. Não deve reconstruir o mapa inteiro por defeito.
+
+- Candidatos gerados e não aprovados continuam reversíveis.
+- Um domínio vazio é conflito diagnosticável, não permissão para preencher o espaço com qualquer coisa.
+- Um vazio intencional nunca é transformado em slot preenchível por inferência fraca.
+- A conectividade global necessária deve ser declarada como requisito próprio, não inferida apenas de adjacência local.
+
+### 8.4. Referência técnica prioritária
+
+DeBroglie (C#, MIT) é o primeiro solver externo a comparar porque expõe topologia de grafo, modelo de adjacência genérico, pesos/seletores e constraints não locais, incluindo caminhos conectados. O código examinado também mostra um limite: o seu MeshTopologyBuilder pronto suporta apenas Cartesian2d/quatro direções. Para regiões DCEL com valência variável, precisamos de avaliar um adaptador/contrato de portas ou uma camada própria; não presumir integração direta.
+
+O estudo TownBuilder/MesoGen suporta a separação entre superfície-base, slots e módulos com interfaces. MarkovJunior e gramáticas são complementos de maior escala/hierarquia. Ver inventário, limitações e licenças em `04-TOWNSCAPER-ALGORITMOS-ESTUDO.md`, secção 10.
+
+### 8.5. Computação GPU
+
+A GPU é candidata para atualizações maciças de campos, simulações de terreno, erosão, densidade, autómatos celulares e geração/atualização de malhas quando o trabalho é suficientemente uniforme. A primeira fonte de verdade da topologia e da resolução de conflitos mantém-se determinística e verificável na CPU, salvo benchmark comparativo que prove outra solução sem perda de explicabilidade.
+
+**Nenhuma arquitetura GPU, WebGPU ou biblioteca externa foi integrada nesta ronda.**
