@@ -1,28 +1,51 @@
 /**
- * WB20 — ROUND 4.1: triangulação de polígonos irregulares COM FUROS.
+ * WB20 — ROUND 4.1.1: triangulação de polígonos irregulares COM FUROS.
  *
  * DOCTRINA (Round 4, dono):
  *  - NUNCA leque a partir do centroide (o centroide não é garantia de
  *    interior em côncavos — provado nos testes);
  *  - ear-clipping ("orelhas") sobre o polígono mesclado: cada furo é
- *    ligado ao anel por uma PONTE (diagonal interna visível) e o conjunto
- *    resultante é recortado em triângulos;
+ *    ligado ao anel por uma PONTE (diagonal interna visível);
+ *  - NUNCA mentir sobre a geometria (Round 4.1.1):
+ *      · furo sem ponte → FALHA EXPLÍCITA (`BRIDGE_NOT_FOUND`) — nunca
+ *        ignorar o furo e preencher a área que devia ficar vazia;
+ *      · só se emitem triângulos PROVADOS (orelha convexa sem vértices
+ *        no interior) — o caminho de emergência que emitia a "melhor
+ *        tripla" foi REMOVIDO;
+ *      · remoções sem emissão só quando NÃO alteram a região coberta
+ *        (ponto duplicado consecutivo ou vértice colinear ENTRE os
+ *        vizinhos); sem operação segura → `EARCLIP_IMPOSSIBLE`;
+ *      · em qualquer falha devolve a geometria ORIGINAL intacta
+ *        (`vertices` = exterior de entrada, `indices` = []).
  *  - determinístico: mesma geometria → mesmos triângulos na mesma ordem;
- *  - SEM dependências externas — algoritmo próprio (nada de cópias de
- *    bibliotecas sem revisão de licença).
+ *  - SEM dependências externas — algoritmo próprio.
  *
- * Convenção: coordenadas (x, z) tratadas como (x, y); anel exterior com
- * área ASSINADA POSITIVA, furos NEGATIVA (oposto do exterior) antes do
- * recorte. O chamador normaliza o wind final (top surface → +Y).
+ * Convenção: (x, z) como (x, y); exterior com área assinada POSITIVA,
+ * furos NEGATIVA antes do recorte. O chamador normaliza o wind final.
  */
 import type { Vec2XZ } from './contracts';
 
-export interface TriangulationResult {
-  /** Vértices do anel mesclado (as pontes duplicam os extremos). */
+export type TriangulationFailureReason =
+  | 'INVALID_INPUT'
+  | 'BRIDGE_NOT_FOUND'
+  | 'EARCLIP_IMPOSSIBLE';
+
+export interface TriangulationSuccess {
+  ok: true;
   vertices: Vec2XZ[];
-  /** Índices em triângulos — wind com área xz positiva. */
   indices: number[];
 }
+
+export interface TriangulationFailure {
+  ok: false;
+  reason: TriangulationFailureReason;
+  explain: string;
+  /** Geometria ORIGINAL preservada — sem mesclagem parcial, sem triângulos. */
+  vertices: Vec2XZ[];
+  indices: [];
+}
+
+export type TriangulationResult = TriangulationSuccess | TriangulationFailure;
 
 const AREA_EPS = 1e-9;
 const POINT_EPS = 1e-9;
@@ -74,8 +97,9 @@ function edgesOf(ring: readonly Vec2XZ[]): Edge[] {
 }
 
 /**
- * Interseção PRÓPRIA (interiores cruzam-se) ou colinear-sobreposta —
- * qualquer uma bloqueia uma ponte.
+ * Interseção PRÓPRIA (interiores cruzam-se) — bloqueia pontes e valida
+ * que furos não cruzam o exterior nem outros furos. Colinear-sobreposta
+ * também conta como bloqueio para pontes.
  */
 function edgeBlocks(p1: Vec2XZ, p2: Vec2XZ, q1: Vec2XZ, q2: Vec2XZ): boolean {
   const d1 = cross2(q1, q2, p1);
@@ -84,15 +108,12 @@ function edgeBlocks(p1: Vec2XZ, p2: Vec2XZ, q1: Vec2XZ, q2: Vec2XZ): boolean {
   const d4 = cross2(p1, p2, q2);
   const s = (v: number) => (Math.abs(v) <= CROSS_EPS ? 0 : Math.sign(v));
   const [s1, s2, s3, s4] = [s(d1), s(d2), s(d3), s(d4)];
-  if (s1 * s2 < 0 && s3 * s4 < 0) return true; // cruzamento próprio
+  if (s1 * s2 < 0 && s3 * s4 < 0) return true;
   if (s1 === 0 && s2 === 0 && s3 === 0 && s4 === 0) {
-    // colineares: sobreposição de projeções?
     const overlap = (a0: number, a1: number, b0: number, b1: number) =>
       !(Math.max(a0, a1) < Math.min(b0, b1) - POINT_EPS ||
         Math.max(b0, b1) < Math.min(a0, a1) - POINT_EPS);
-    const ox = overlap(p1.x, p2.x, q1.x, q2.x);
-    const oz = overlap(p1.z, p2.z, q1.z, q2.z);
-    if (ox && oz) return true;
+    if (overlap(p1.x, p2.x, q1.x, q2.x) && overlap(p1.z, p2.z, q1.z, q2.z)) return true;
   }
   return false;
 }
@@ -122,15 +143,14 @@ function pointRelation(p: Vec2XZ, ring: readonly Vec2XZ[]): 'in' | 'on' | 'out' 
 
 /**
  * Melhor ponte furo→anel: par (vértice do furo, vértice do anel) VISÍVEL
- * (sem cruzar nenhuma aresta — anel atual + todos os furos) com menor
- * distância; desempate determinístico por índices. Passe1 com testes de
- * ponto médio (fora do próprio furo e de todos os outros); passe2 só
- * visibilidade (rede de segurança — nunca crash).
+ * com menor distância; desempate determinístico por índices. As DUAS
+ * passagens exigem que o ponto médio esteja DENTRO do anel (um furo fora
+ * do exterior nunca ganha ponte — falha explícita, não preenchimento).
  */
 function findBridge(
   hole: readonly Vec2XZ[],
   holeIndex: number,
-  holes: readonly { ring: Vec2XZ[] }[],
+  holes: readonly { ring: Vec2XZ[]; i: number }[],
   ring: readonly Vec2XZ[],
   ringEdges: Edge[],
 ): { mIdx: number; vIdx: number } | null {
@@ -156,9 +176,11 @@ function findBridge(
           }
         }
         if (blocked) continue;
+        const m = mid(M, V);
+        // o caminho tem de estar DENTRO do anel — furo fora → nunca
+        if (pointRelation(m, ring) === 'out') continue;
         if (!relaxed) {
-          const m = mid(M, V);
-          if (pointRelation(m, hole) !== 'out') continue; // não entra no próprio furo
+          if (pointRelation(m, hole) !== 'out') continue;
           let bad = false;
           for (let h = 0; h < holes.length; h++) {
             if (h === holeIndex) continue;
@@ -174,116 +196,198 @@ function findBridge(
   return null;
 }
 
+/** Aplica a ponte numa cópia de trabalho (keyhole: repete M e V). */
+function mergeBridge(
+  ring: readonly Vec2XZ[],
+  hole: readonly Vec2XZ[],
+  bridge: { mIdx: number; vIdx: number },
+): Vec2XZ[] {
+  const rotated = [...hole.slice(bridge.mIdx), ...hole.slice(0, bridge.mIdx)];
+  const M: Vec2XZ = { ...rotated[0] };
+  const V: Vec2XZ = { ...ring[bridge.vIdx] };
+  return [
+    ...ring.slice(0, bridge.vIdx + 1),
+    M,
+    ...rotated.slice(1).map((p) => ({ ...p })),
+    { ...M },
+    V,
+    ...ring.slice(bridge.vIdx + 1),
+  ];
+}
+
+/** Orelha PROVADA: convexa (cross > eps) e sem vértices estritamente dentro. */
+function findValidEar(
+  idx: readonly number[],
+  ring: readonly Vec2XZ[],
+): { pos: number; ia: number; ib: number; ic: number } | null {
+  for (let s = 0; s < idx.length; s++) {
+    const ia = idx[s];
+    const ib = idx[(s + 1) % idx.length];
+    const ic = idx[(s + 2) % idx.length];
+    const a = ring[ia];
+    const b = ring[ib];
+    const c = ring[ic];
+    if (cross2(a, b, c) <= AREA_EPS) continue;
+    let contains = false;
+    for (const iv of idx) {
+      if (iv === ia || iv === ib || iv === ic) continue;
+      const p = ring[iv];
+      if (
+        cross2(a, b, p) > CROSS_EPS &&
+        cross2(b, c, p) > CROSS_EPS &&
+        cross2(c, a, p) > CROSS_EPS
+      ) {
+        contains = true;
+        break;
+      }
+    }
+    if (contains) continue;
+    return { pos: s, ia, ib, ic };
+  }
+  return null;
+}
+
 /**
- * Ear-clipping sobre `ring` (área positiva, já com furos mesclados).
- * Escaneio determinístico do início a cada passo; nunca trava: se não
- * existir orelha limpa, faz progresso pelo pior-tripla (emite se positiva)
- * ou removendo vértice achatado (área ~0).
+ * Remoção SEGURA (não altera a região coberta): ponto duplicado
+ * consecutivo OU vértice colinear estritamente ENTRE os vizinhos
+ * (a borda só encurta — o polígono cobre o mesmo espaço).
  */
-function earClip(ring: readonly Vec2XZ[]): number[] {
+function findSafeRemoval(
+  idx: readonly number[],
+  ring: readonly Vec2XZ[],
+): number | null {
+  const n = idx.length;
+  for (let s = 0; s < n; s++) {
+    const prev = ring[idx[(s + n - 1) % n]];
+    const cur = ring[idx[s]];
+    const next = ring[idx[(s + 1) % n]];
+    if (samePoint(cur, prev) || samePoint(cur, next)) return s; // duplicado
+    const cross = cross2(prev, cur, next);
+    if (Math.abs(cross) > AREA_EPS) continue;
+    // colinear: só seguro se cur estiver ENTRE prev e next
+    const abx = cur.x - prev.x;
+    const abz = cur.z - prev.z;
+    const bcx = next.x - cur.x;
+    const bcz = next.z - cur.z;
+    if (abx * bcx + abz * bcz >= -POINT_EPS) return s; // mesmo sentido → entre
+  }
+  return null;
+}
+
+/**
+ * Ear-clipping: só emite orelhas PROVADAS; remoções sem emissão apenas
+ * quando region-preserving; sem operação segura → `null` (falha explícita
+ * no chamador — nunca triângulos inventados, nunca progresso a qualquer
+ * custo).
+ */
+function earClip(ring: readonly Vec2XZ[]): number[] | null {
   const idx = ring.map((_, i) => i);
   const out: number[] = [];
-  const maxPasses = idx.length * idx.length + 100;
-  let passes = 0;
 
-  while (idx.length > 3 && passes < maxPasses) {
-    passes++;
-    let clipped = false;
-    for (let s = 0; s < idx.length; s++) {
-      const ia = idx[s];
-      const ib = idx[(s + 1) % idx.length];
-      const ic = idx[(s + 2) % idx.length];
-      const a = ring[ia];
-      const b = ring[ib];
-      const c = ring[ic];
-      const area2 = cross2(a, b, c);
-      if (area2 <= AREA_EPS) continue; // reflexo/degenerado
-      let contains = false;
-      for (const iv of idx) {
-        if (iv === ia || iv === ib || iv === ic) continue;
-        const p = ring[iv];
-        if (
-          cross2(a, b, p) > CROSS_EPS &&
-          cross2(b, c, p) > CROSS_EPS &&
-          cross2(c, a, p) > CROSS_EPS
-        ) {
-          contains = true;
-          break;
-        }
-      }
-      if (contains) continue;
-      out.push(ia, ib, ic);
-      idx.splice((s + 1) % idx.length, 1);
-      clipped = true;
-      break;
+  while (idx.length > 3) {
+    const ear = findValidEar(idx, ring);
+    if (ear) {
+      out.push(ear.ia, ear.ib, ear.ic);
+      idx.splice((ear.pos + 1) % idx.length, 1);
+      continue;
     }
-    if (!clipped) {
-      // progresso garantido: melhor tripla (maior cross) ou achatamento
-      let bestS = 0;
-      let bestCross = -Infinity;
-      for (let s = 0; s < idx.length; s++) {
-        const a = ring[idx[s]];
-        const b = ring[idx[(s + 1) % idx.length]];
-        const c = ring[idx[(s + 2) % idx.length]];
-        const area2 = cross2(a, b, c);
-        if (area2 > bestCross) { bestCross = area2; bestS = s; }
-      }
-      if (bestCross > AREA_EPS) {
-        out.push(idx[bestS], idx[(bestS + 1) % idx.length], idx[(bestS + 2) % idx.length]);
-        idx.splice((bestS + 1) % idx.length, 1);
-      } else {
-        idx.splice((bestS + 1) % idx.length, 1); // achatado: remove sem emitir
-      }
+    const safe = findSafeRemoval(idx, ring);
+    if (safe !== null) {
+      idx.splice(safe, 1); // não altera a região — sem emissão
+      continue;
     }
+    return null; // sem operação segura → falha explícita
   }
   if (idx.length === 3) {
     const a = ring[idx[0]];
     const b = ring[idx[1]];
     const c = ring[idx[2]];
-    if (Math.abs(cross2(a, b, c)) > AREA_EPS) out.push(idx[0], idx[1], idx[2]);
+    if (Math.abs(cross2(a, b, c)) <= AREA_EPS) return null; // final degenerado
+    out.push(idx[0], idx[1], idx[2]);
   }
   return out;
 }
 
 /**
  * Triangula `outer` com `holes` — polígono côncavo suportado; cada furo
- * entra por ponte visível; resultado determinístico.
+ * entra por ponte visível; resultado determinístico; FALHAS EXPLÍCITAS
+ * preservam a geometria original (Round 4.1.1).
  */
 export function triangulatePolygonWithHoles(
   outer: readonly Vec2XZ[],
   holes: readonly Vec2XZ[][],
 ): TriangulationResult {
-  let ring = oriented(dedupe(outer), true);
-  if (ring.length < 3) return { vertices: ring, indices: [] };
+  const fail = (
+    reason: TriangulationFailureReason,
+    explain: string,
+  ): TriangulationFailure => ({
+    ok: false,
+    reason,
+    explain,
+    vertices: outer.map((p) => ({ x: p.x, z: p.z })),
+    indices: [],
+  });
 
-  const prepared = holes
-    .map((h) => oriented(dedupe(h), false))
-    .filter((h) => h.length >= 3 && Math.abs(signedArea2(h)) > AREA_EPS)
-    .map((h, i) => ({ ring: h, i }));
-
-  // ordem determinística: furo com maior x máximo primeiro
-  const maxX = (r: readonly Vec2XZ[]) => r.reduce((m, p) => Math.max(m, p.x), -Infinity);
-  prepared.sort((a, b) => maxX(b.ring) - maxX(a.ring) || a.i - b.i);
-
-  for (let h = 0; h < prepared.length; h++) {
-    const hole = prepared[h].ring;
-    const bridge = findBridge(hole, h, prepared, ring, edgesOf(ring));
-    if (!bridge) continue; // impossível (não acontece em polígonos simples válidos)
-    const rotated = [...hole.slice(bridge.mIdx), ...hole.slice(0, bridge.mIdx)];
-    const M: Vec2XZ = { ...rotated[0] };
-    const V: Vec2XZ = { ...ring[bridge.vIdx] };
-    // keyhole correto: … V → M → (furo) → M → V → V+1 … — TANTO M como V
-    // se repetem (caminho de volta exatamente sobre a aresta da ponte);
-    // sem a duplicação de V a cunha (V, M, V+1) fica fora do polígono.
-    ring = [
-      ...ring.slice(0, bridge.vIdx + 1),
-      M,
-      ...rotated.slice(1).map((p) => ({ ...p })),
-      { ...M },
-      V,
-      ...ring.slice(bridge.vIdx + 1),
-    ];
+  // ── validação de entrada (nunca inventar geometria a partir de lixo) ──
+  const outerD = dedupe(outer);
+  if (outerD.length < 3) {
+    return fail('INVALID_INPUT', `exterior com ${outerD.length} vértice(s) distintos — mínimo3`);
+  }
+  const normOuter = oriented(outerD, true);
+  if (Math.abs(signedArea2(normOuter)) <= AREA_EPS) {
+    return fail('INVALID_INPUT', 'anel exterior com área nula (degenerado)');
+  }
+  const prepared: { ring: Vec2XZ[]; i: number }[] = [];
+  for (let i = 0; i < holes.length; i++) {
+    const d = dedupe(holes[i]);
+    if (d.length < 3) {
+      return fail('INVALID_INPUT', `furo #${i} com menos de ${3} vértices distintos`);
+    }
+    const o = oriented(d, false);
+    if (Math.abs(signedArea2(o)) <= AREA_EPS) {
+      return fail('INVALID_INPUT', `furo #${i} com área nula (degenerado)`);
+    }
+    for (const [ha, hb] of edgesOf(o)) {
+      for (const [ea, eb] of edgesOf(normOuter)) {
+        if (edgeBlocks(ha, hb, ea, eb)) {
+          return fail('INVALID_INPUT', `furo #${i} cruza o anel exterior`);
+        }
+      }
+      for (let j = 0; j < i; j++) {
+        for (const [ga, gb] of edgesOf(prepared[j].ring)) {
+          if (edgeBlocks(ha, hb, ga, gb)) {
+            return fail('INVALID_INPUT', `furo #${i} cruza o furo #${prepared[j].i}`);
+          }
+        }
+      }
+    }
+    prepared.push({ ring: o, i });
   }
 
-  return { vertices: ring, indices: earClip(ring) };
+  // ── sequência de pontes sobre CÓPIA de trabalho ──
+  // se alguma ponte falhar → FALHA EXPLÍCITA com a geometria ORIGINAL
+  // (nunca se ignora um furo — preencher a sua área seria mentira)
+  let ring = normOuter;
+  const maxX = (r: readonly Vec2XZ[]) => r.reduce((m, p) => Math.max(m, p.x), -Infinity);
+  const order = [...prepared].sort((a, b) => maxX(b.ring) - maxX(a.ring) || a.i - b.i);
+  for (let h = 0; h < order.length; h++) {
+    const bridge = findBridge(order[h].ring, h, order, ring, edgesOf(ring));
+    if (!bridge) {
+      return fail(
+        'BRIDGE_NOT_FOUND',
+        `nenhuma ponte visível para o furo #${order[h].i} (fora do exterior ou sem diagonal interna) — triangulação RECUSADA; nenhum furo foi preenchido`,
+      );
+    }
+    ring = mergeBridge(ring, order[h].ring, bridge);
+  }
+
+  // ── ear clipping: só orelhas provadas ──
+  const indices = earClip(ring);
+  if (!indices) {
+    return fail(
+      'EARCLIP_IMPOSSIBLE',
+      'sem orelha válida nem remoção segura — triangulação RECUSADA em vez de inventar triângulos',
+    );
+  }
+  return { ok: true, vertices: ring, indices };
 }
