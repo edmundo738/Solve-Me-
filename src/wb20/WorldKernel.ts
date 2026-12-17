@@ -394,6 +394,11 @@ export class WorldKernel {
     return this.topology.validateTopology();
   }
 
+  /** Alias explícito (mesmo contrato do backend) para uso em cenários/sensores. */
+  validateTopology(): TopologyValidationReport {
+    return this.topology.validateTopology();
+  }
+
   /** Snapshot determinístico do estado do kernel (para provas de preservação). */
   snapshotState(regionIds?: RegionId[]): string {
     const ids = (regionIds ?? [...this.materials.keys()]).sort();

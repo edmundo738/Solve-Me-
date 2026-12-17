@@ -46,7 +46,8 @@ const ALLOWED_TRANSITIONS: ReadonlyArray<readonly [MaterialId, MaterialId]> = [
   ['water', 'sand'],
 ];
 
-function transitionAllowed(a: MaterialId, b: MaterialId): boolean {
+export function transitionAllowed(a: MaterialId, b: MaterialId): boolean {
+  if (a === b) return true; // mesmo material é sempre compatível
   return ALLOWED_TRANSITIONS.some(
     ([x, y]) => (x === a && y === b) || (x === b && y === a),
   );
