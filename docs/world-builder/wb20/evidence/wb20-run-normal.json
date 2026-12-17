@@ -17,28 +17,32 @@
    ],
    "stoppedAt": [],
    "explain": "Região \"reg_00001\" criada (grass, 4 vértices, camada 0); 0 regiões existentes preservadas.",
-   "costMs": 0.4
+   "costMs": 0.6
   },
   {
    "step": 2,
    "label": "Criar região B (terra, fronteira com A)",
    "ok": true,
    "affected": [
-    "reg_00002"
+    "reg_00002",
+    "reg_00001"
    ],
    "stoppedAt": [],
-   "explain": "Região \"reg_00002\" criada (dirt, 4 vértices, camada 0); 1 regiões existentes preservadas.",
-   "costMs": 0.3
+   "explain": "Região \"reg_00002\" criada (dirt, 4 vértices, camada 0); dependência indireta: reg_00001 passaram a fazer fronteira; 0 regiões existentes preservadas.",
+   "costMs": 0.4
   },
   {
    "step": 3,
    "label": "Criar região C (pedra, fronteira com B)",
    "ok": true,
    "affected": [
-    "reg_00003"
+    "reg_00003",
+    "reg_00002"
    ],
-   "stoppedAt": [],
-   "explain": "Região \"reg_00003\" criada (stone, 4 vértices, camada 0); 2 regiões existentes preservadas.",
+   "stoppedAt": [
+    "reg_00001"
+   ],
+   "explain": "Região \"reg_00003\" criada (stone, 4 vértices, camada 0); dependência indireta: reg_00002 passaram a fazer fronteira; 1 regiões existentes preservadas; fronteira de paragem: reg_00001.",
    "costMs": 0.2
   },
   {
@@ -64,7 +68,7 @@
     "reg_00003"
    ],
    "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK.",
-   "costMs": 0.5
+   "costMs": 0.6
   },
   {
    "step": 6,
@@ -94,7 +98,7 @@
   "propagationStoppedAt": [
    "reg_00003"
   ],
-  "costMs": 0.5,
+  "costMs": 0.5999999940395355,
   "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK."
  }
 }

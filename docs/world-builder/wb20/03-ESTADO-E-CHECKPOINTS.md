@@ -10,8 +10,11 @@
 | Co-autoria regras+softmax+Shannon | **testada isoladamente** (D9) |
 | Plano de plataforma (dados) | **testada isoladamente** (D5) |
 | Sensores (`explainLast`, `evaluateBoundaries`, `snapshotState`) | **testada em integração** (D4, D8, D10, determinismo) |
-| Validação visual (screenshot da app) | **feita** (WB20-02:7 screenshots + JSON da execução na app real, `evidence/`) |
-| Ligações Q-002 (auto/proposta/recusa) | **testada em integração + visualmente demonstrada** (12 testes + cenários `link-*`) |
+| Validação visual (screenshot da app) | **feita** (WB20-02/03:8 screenshots + JSON da execução na app real, `evidence/`) |
+| Ligações Q-002 (auto/proposta/recusa) | **corrigida e testada** (WB20-03: unknown=separadas, espaço independente, confirmação reavaliada) |
+| Propagação por dependências indiretas | **corrigida** (WB20-03: assinatura anel+vizinhança; cadeia A–B–C–D testada) |
+| Estratos sincronizados (lógico/visual/colisão) | **corrigido + validação semântica separada** (WB20-03) |
+| Contexto de vazio vs regras de materiais | **corrigido** (WB20-03: `voidContext` já não contorna `material_transition`) |
 | Hardware-alvo (UHD620) | **NÃO medida** — só container cloud |
 | Integração com editor | **Q-001 respondida** (standalone primeiro; passos1–4 cumpridos; editor = passo5) |
 | Regras descobertas / gramática | **planeada** (fontes B/C, §6 mandato) |
@@ -131,3 +134,58 @@ Nenhuma nova. Editor (passo5 de Q-001) espera direção; malha3D de plataforma (
 
 ###10. Próxima ação
 Preparar a integração com o editor (passo5 Q-001) **sem UI prematura**, e/ou plataforma malha — conforme direção do proprietário.
+
+---
+
+## CHECKPOINT WB20-03 — Robustez comportamental (auditoria do proprietário)
+
+**Data:** 2026-12-17 · **Branch:** `arena/fb6ce274-solve-me`
+
+###1. Objetivo
+Corrigir os problemas apontados na auditoria do proprietário — sem avançar para editor/malha — e provar as correções com testes que tentam deliberadamente ENGANAR o sistema.
+
+###2. Alterações realizadas (os5 resultados pedidos)
+1. **Propagação por dependências indiretas** (`WorldKernel`): assinatura de estado = anel + vizinhos por aresta; criações com T-junction marcam os donos da aresta partida; remoções marcam os vizinhos que perdem o twin; a consequência segue pelos estados alterados e PARA na primeira fronteira inalterada (sem raio fixo). Cadeia A–B–C–D testada: remover A → afetadas A,B · paragem C · D intacto.
+2. **Sincronização dos três estratos** (`assignMaterial`): lógico + `visual.strata` (canónico via `strataForMaterial`) + `collision.walkableTop` mudam juntos; `validateSemantics()` apanha dessincronizações (testes adversariais de "poke" passam a falhar).
+3. **`voidContext` não contorna `material_transition`** (`coAuthor`): candidato incompatível em contexto de vazio é VIOLADO e reportado; `protected_void_stays_open` mantém-se como regra própria; nada é preenchido à força.
+4. **Q-002 corrigido** (`connection.ts`): (a) intenção `unknown` → **mantidas separadas** (desconhecer não autoriza); (b) `space_available` como sensor INDEPENDENTE (pegada XZ ∩ faixa de altura — o DCEL mantém-se veto final e prova-se com obstáculo aéreo: espaço passa, DCEL recusa); (c) `confirmConnectionProposal` reavalia o estado ATUAL (decisão classificada `propose`, regiões existentes, `evaluateConnection` de novo, outline idêntico) — proposta obsoleta → `PROPOSAL_STALE`, nada é criado; `kernel.worldVersion` para diagnóstico.
+5. **Inspeção visual precisa** (`Wb20Viewer`): verde = SÓ o segmento de aresta partilhado; azul = SÓ o vértice partilhado (anel com marcador branco); vértices próprios discretos e nunca azuis; legenda corrigida; novo cenário `relations` (P1 aresta×P2, vértice×P3, proximidade×P4 @1,5 m).
+
+###3. Ficheiros envolvidos
+`WorldKernel.ts`, `connection.ts`, `coAuthor.ts`, `platformPlan.ts` (+`strataForMaterial`), `scenarios.ts`, `Wb20Viewer.tsx`, `connection.test.ts` (expectativas corrigidas + adversarial), `wb20-03.test.ts` (novo,14 testes), `tools/capture-wb20.mjs`, `evidence/` (9 ficheiros re-capturados).
+
+###4. Testes executados (comando → resultado → ambiente)
+- `npx tsc --noEmit` → **0 erros**
+- `npx vitest run src/wb20/` → **44/44** (wb20.test17 + connection.test19 + wb20-03.test8)
+- `npm run test` → **209/210,20 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **912 ms, exit0**
+- Execução real: `npm run dev` (porta3001) + Chromium headless →8 screenshots + `wb20-run-normal.json` re-capturados após as correções
+- Ambiente: Linux x64 container cloud (**não** UHD620), seeds fixas.
+
+###5. Resultados — auditoria → correção → evidência
+| Problema da auditoria | Estado | Evidência |
+|---|---|---|
+| Propagação por dependências indiretas | ✅ corrigida | teste cadeia A–B–C–D (remoção) + T-junction; log em `wb20-01` |
+| Material sincroniza lógico/visual/colisão | ✅ corrigido | teste relva→água (3 estratos) +2 testes adversariais de dessincronização |
+| `voidContext` contorna regra de materiais | ✅ corrigido | teste: fill_grass/fill_stone VIOLADOS em vazio junto de água |
+| Q-002: unknown autorizava; proposta era permanente | ✅ corrigido | adversarial: desconhecida+distância perfeita→separadas; proposta+moveVertex→`PROPOSAL_STALE` |
+| Espaço avaliado só pelo DCEL | ✅ sensor próprio | adversarial: obstáculo no vão→`space_available`; obstáculo aéreo→espaço passa, DCEL recusa |
+| Relações não distinguidas no visual | ✅ preciso | `wb20-08-relations-panel.png` (3 tipos+métrica) + `wb20-07` |
+
+###6. Testes adversariais adicionados (tentam enganar o sistema)
+intenção desconhecida com distância perfeita · proposta antiga após mover plataforma · confirmação com decisão que não é `propose` · materiais incompatíveis com métrica perfeita (pedra↔água) · região protegida · obstáculo aéreo (espaço livre/topologia inválida) · dessincronização forçada dos estratos · vazio com candidatos incompatíveis.
+
+###7. Limitações (honestas)
+- `worldVersion` só incrementa em mutações do kernel (via `topology.*` diretamente não conta) — a reavaliação de geometria é o detector real; o versão é diagnóstico.
+- A assinatura de estado compara anéis+vizinhos por aresta; alterações de elevação por via externa não são detetadas (o kernel não expõe esse caminho).
+- Screenshots dependem de viewport1440×900 (coordenadas de clique derivam disso).
+- Container cloud, não UHD620; sem CI no repositório — reprodução pelos comandos acima.
+
+###8. Decisões tomadas
+Sem decisões novas de design: as5 correções materializam Q-001/Q-002 e o mandato (separação de validações = exigência da própria auditoria).
+
+###9. Perguntas em aberto
+Iguais ao checkpoint WB20-02 (editor = passo5 Q-001; malha3D Front B).
+
+###10. Próxima ação
+Aguardar direção do proprietário: integração com editor (passo5 Q-001) ou malha3D de plataforma.
