@@ -127,6 +127,42 @@ export interface NeighborValidationResult {
 /**
  * Verifica todas as faces adjacentes partilhadas entre dois módulos posicionados (inclusive multi-célula).
  */
+/**
+ * Regra de uma FACE partilhada (uma célula de cada lado) — a MESMA lógica
+ * dentro de validateAdjacentTiles, extraída para o WFC (MISSÃO WFC) reutilizar
+ * as regras reais sem as reescrever:
+ *   * nenhum lado tem conectores → OK (ambos fechados);
+ *   * um lado vazio → falha só se o lado presente for OBRIGATÓRIO (regra do ar);
+ *   * senão ≥1 par de conectores compatível (perfil/tags/espeelho/altura…).
+ * Nota: para peças multi-célula o validador completo continua a ser a fonte;
+ * esta função é o equivalente de face para candidatos 1×1×1 (WFC).
+ */
+export function areFacesCompatible(
+  connsA: readonly TileConnector[],
+  connsB: readonly TileConnector[],
+  options: CompatibilityOptions = DEFAULT_COMPATIBILITY_OPTIONS
+): { compatible: boolean; reason?: string } {
+  if (connsA.length === 0 && connsB.length === 0) {
+    return { compatible: true };
+  }
+  if (connsA.length === 0 || connsB.length === 0) {
+    const present = connsA.length > 0 ? connsA : connsB;
+    if (present.some((c) => c.required)) {
+      return { compatible: false, reason: 'Conector obrigatório sem par na face' };
+    }
+    return { compatible: true };
+  }
+  const reasons: string[] = [];
+  for (const ca of connsA) {
+    for (const cb of connsB) {
+      const res = areConnectorsCompatible(ca, cb, options);
+      if (res.compatible) return { compatible: true };
+      if (res.reason) reasons.push(res.reason);
+    }
+  }
+  return { compatible: false, reason: reasons[0] ?? 'sem par válido' };
+}
+
 export function validateAdjacentTiles(
   anchorA: GridOffset,
   viewA: RotatedTileView,

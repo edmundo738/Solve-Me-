@@ -10,6 +10,9 @@ export type RoadModulePreset =
   | 'road_ramp_up'
   | 'road_jump_ramp'
   | 'road_t_junction'
+  | 'road_cross'
+  | 'road_bridge'
+  | 'dirt_path_bridge'
   | 'bridge_suspended';
 
 export interface RoadRibbonSample {
@@ -352,12 +355,106 @@ function buildTJunctionGeometry(): BuiltTileGeometry {
     evaluateSurface: (lx, lz): SurfaceSampleResult | null => {
       const eps = 1e-4;
       const inMain = Math.abs(lx - cx) <= hw + eps && lz >= -1.001 && lz <= 3.001;
-      const inBranch = lx >= cx - hw - eps && lx <= 3.001 && Math.abs(lz - cz) <= hw + eps;
-      if (!inMain && !inBranch) return null;
+    const inBranch = lx >= cx - hw - eps && lx <= 3.001 && Math.abs(lz - cz) <= hw + eps;
+    if (!inMain && !inBranch) return null;
       return { heightMeters: h, normal: { x: 0, y: 1, z: 0 } };
     },
   };
 }
+
+
+
+function buildCrossGeometry(): BuiltTileGeometry {
+  const w = 3.2;
+  const h = 0.25;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const deckIndices: number[] = [];
+  const baseIndices: number[] = [];
+
+  // Cruzamento de 4 braços (pivô em (0,0,0), footprint 2x1x2 ocupa X:[-1..3], Z:[-1..3]) — clonado da T com braço oeste adicional
+  const cx = 1;
+  const cz = 1;
+  const hw = w * 0.5; // 1.6m -> encaixe perfeito nas faces -Z, +Z e +X centradas em x=1 / z=1
+
+  const polyXZ: Array<[number, number]> = [
+    [cx - hw, -1],
+    [cx + hw, -1],
+    [cx + hw, cz - hw],
+    [3, cz - hw],
+    [3, cz + hw],
+    [cx + hw, cz + hw],
+    [cx + hw, 3],
+    [cx - hw, 3],
+    [cx - hw, cz + hw],
+    [-1, cz + hw],
+    [-1, cz - hw],
+    [cx - hw, cz - hw],
+  ];
+
+  // Centro do hub + contorno superior (fan livre de interseções)
+  const topCenterIdx = 0;
+  positions.push(cx, h, cz);
+  uvs.push(0.5, 0.5);
+
+  const topRimStart = 1;
+  for (const [x, z] of polyXZ) {
+    positions.push(x, h, z);
+    uvs.push((x + 1) / 4, (z + 1) / 4);
+  }
+  const n = polyXZ.length;
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    // Fan CCW olhando de cima: (center, next, curr) ou (center, curr, next) dependendo do sentido de polyXZ
+    // polyXZ segue sentido anti-horário quando +Z aponta para baixo -> invertendo para normal +Y
+    deckIndices.push(topCenterIdx, topRimStart + next, topRimStart + i);
+  }
+
+  // Paredes laterais + base inferior
+  const botCenterIdx = positions.length / 3;
+  positions.push(cx, 0, cz);
+  uvs.push(0.5, 0.5);
+  const botRimStart = positions.length / 3;
+  for (const [x, z] of polyXZ) {
+    positions.push(x, 0, z);
+    uvs.push((x + 1) / 4, (z + 1) / 4);
+  }
+
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const t0 = topRimStart + i;
+    const t1 = topRimStart + next;
+    const b0 = botRimStart + i;
+    const b1 = botRimStart + next;
+    baseIndices.push(t0, t1, b0, t1, b1, b0);
+    baseIndices.push(botCenterIdx, b0, b1);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex([...deckIndices, ...baseIndices]);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  geometry.clearGroups();
+  geometry.addGroup(0, deckIndices.length, 0);
+  geometry.addGroup(deckIndices.length, baseIndices.length, 1);
+
+  return {
+    geometry,
+    materialSlots: ['road', 'rock'],
+    evaluateSurface: (lx, lz): SurfaceSampleResult | null => {
+      const eps = 1e-4;
+      const inNS = Math.abs(lx - cx) <= hw + eps && lz >= -1.001 && lz <= 3.001;
+    const inEW = Math.abs(lz - cz) <= hw + eps && lx >= -1.001 && lx <= 3.001;
+    if (!inNS && !inEW) return null;
+      return { heightMeters: h, normal: { x: 0, y: 1, z: 0 } };
+    },
+  };
+}
+
 
 function sampleQuarterArcCurve90(segments = 24): RoadRibbonSample[] {
   const radius = 2.0;
@@ -406,6 +503,9 @@ export function buildRoadModuleGeometry(preset: RoadModulePreset): BuiltTileGeom
   if (preset === 'road_t_junction') {
     return buildTJunctionGeometry();
   }
+  if (preset === 'road_cross') {
+    return buildCrossGeometry();
+  }
 
   if (preset === 'road_curve_90') {
     const built = buildRoadRibbonFromSamples(sampleQuarterArcCurve90(24), {
@@ -451,6 +551,28 @@ export function buildRoadModuleGeometry(preset: RoadModulePreset): BuiltTileGeom
       ];
       break;
 
+    case 'road_bridge':
+      // MISSÃO PONTES — tabuleiro de estrada 2x1x1 (2m ao longo de Z, eixo em X=1)
+      // ao mesmo nível da estrada (0.25m), com guardas: encaixa sem degrau.
+      isBridge = true;
+      points = [
+        mkPt(1, 0.25, -1),
+        mkPt(1, 0.25, 0),
+        mkPt(1, 0.25, 1),
+      ];
+      break;
+
+    case 'dirt_path_bridge':
+      // MISSÃO PONTES — tábua de caminho 1x1 (2m ao longo de Z, eixo em X=0)
+      // ao nível do caminho (0.5m).
+      isBridge = true;
+      points = [
+        mkPt(0, 0.5, -1),
+        mkPt(0, 0.5, 0),
+        mkPt(0, 0.5, 1),
+      ];
+      break;
+
     case 'road_jump_ramp':
       // Rampa estilo Sonic/Bounce: embalo plano em -Z e lançamento inclinado em +Z (altura 1.15m)
       points = [
@@ -480,9 +602,14 @@ export function buildRoadModuleGeometry(preset: RoadModulePreset): BuiltTileGeom
     curbHeight: isBridge ? 0.12 : 0.14,
   });
 
+  // A ponte de ESTRADA mantém o tabuleiro asfáltico (só as guardas/apoios
+  // são de madeira); a ponte de caminho fica toda em madeira.
+  const materialSlots =
+    preset === 'road_bridge' ? (['road', built.materialSlots[1], built.materialSlots[2]] as typeof built.materialSlots) : built.materialSlots;
+
   return {
     geometry: built.geometry,
-    materialSlots: built.materialSlots,
+    materialSlots,
     evaluateSurface: (lx, lz) => evaluateRoadSamplesAt(built.samples, lx, lz),
   };
 }

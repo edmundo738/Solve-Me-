@@ -1000,7 +1000,7 @@ export function createSpikeCluster(
       if (tipKeys.has(`${ix},${iz}`)) {
         const glint = new THREE.Mesh(
           new THREE.PlaneGeometry(0.5, 0.5),
-          new THREE.MeshBasicMaterial({
+          new THREE.MeshBasicNodeMaterial({
             map: textures.glintStarTex,
             color: 0xffffff,
             transparent: true,

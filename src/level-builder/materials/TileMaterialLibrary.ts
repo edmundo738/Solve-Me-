@@ -43,6 +43,9 @@ function makeToonGradient(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;

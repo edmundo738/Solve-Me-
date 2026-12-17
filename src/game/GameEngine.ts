@@ -23,6 +23,14 @@ import {
   type EnemyVisual,
 } from './models';
 import {
+  applyDirectionalShadowConfig,
+  computeAdaptiveVerticalFov,
+  computeSafeAnisotropy,
+  createCompatibleRenderer,
+  detectSoftwareGl,
+  type ShadowConfig,
+} from './rendererConfig';
+import {
   SHAPE_SPECS,
   type BoxCollider,
   type CameraPerspective,
@@ -125,6 +133,8 @@ export class GameEngine {
   private pulseWaves: PulseWave[] = [];
 
   private isSoftwareGl = false;
+  private shadowConfig: ShadowConfig | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
   private animFrameId = 0;
   private lastTimestamp = 0;
@@ -238,23 +248,8 @@ export class GameEngine {
     void this.initAsync();
   }
 
-  private detectSoftwareGl(): boolean {
-    try {
-      const probe = document.createElement('canvas');
-      const gl = probe.getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    } catch {
-      return true;
-    }
-  }
-
   private async initAsync(): Promise<void> {
-    this.isSoftwareGl = this.detectSoftwareGl();
+    this.isSoftwareGl = detectSoftwareGl();
 
     this.scene = new THREE.Scene();
     // Sunlit Angolan Savanna / Namibe sky
@@ -265,36 +260,29 @@ export class GameEngine {
 
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(54, w / h, 0.15, 950);
+    this.camera = new THREE.PerspectiveCamera(computeAdaptiveVerticalFov(54, w / h), w / h, 0.15, 950);
 
-    this.renderer = new THREE.WebGPURenderer({
+    const initResult = await createCompatibleRenderer({
       antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      isSoftwareGl: this.isSoftwareGl,
+      width: w,
+      height: h,
+      onLog: logDebug,
     });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-
     if (this.disposed) {
-      this.renderer.dispose();
+      initResult.renderer.dispose();
       return;
     }
+
+    this.renderer = initResult.renderer;
+    this.shadowConfig = initResult.shadowConfig;
 
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
-    await this.renderer.init();
-    if (this.disposed) {
-      this.renderer.dispose();
-      return;
-    }
-
-    const maxAniso = this.isSoftwareGl ? 1 : 8;
+    const maxAniso = computeSafeAnisotropy(this.renderer, this.isSoftwareGl, initResult.isAndroid);
     this.textures = createProceduralTextures(maxAniso);
 
     // Warm PMREM environment so chrome spike needles reflect the anime sky
@@ -327,6 +315,10 @@ export class GameEngine {
     this.pendingRoom = null;
 
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(this.handleResize);
+      this.resizeObserver.observe(this.container);
+    }
     this.lastTimestamp = performance.now();
     this.emitHud();
 
@@ -356,8 +348,6 @@ export class GameEngine {
 
     this.keyLight = new THREE.DirectionalLight(0xfff1cc, 1.7);
     this.keyLight.position.set(28, 44, 24);
-    this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 140;
     const d = 36;
@@ -365,8 +355,14 @@ export class GameEngine {
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0012;
-    this.keyLight.shadow.normalBias = 0.05;
+    if (this.shadowConfig) {
+      applyDirectionalShadowConfig(this.keyLight, this.shadowConfig);
+    } else {
+      this.keyLight.castShadow = !this.isSoftwareGl;
+      this.keyLight.shadow.mapSize.set(1024, 1024);
+      this.keyLight.shadow.bias = -0.0012;
+      this.keyLight.shadow.normalBias = 0.05;
+    }
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
@@ -2000,7 +1996,7 @@ export class GameEngine {
       const tw = Math.sin(this.spikeGlintTime * 2.1 + i * 1.618);
       const k = Math.max(0, tw);
       const pulse = k * k;
-      (g.material as THREE.MeshBasicMaterial).opacity = 0.08 + 0.92 * pulse;
+      (g.material as THREE.MeshBasicNodeMaterial).opacity = 0.08 + 0.92 * pulse;
       g.scale.setScalar(0.55 + 0.45 * pulse);
     }
   }
@@ -2282,7 +2278,11 @@ export class GameEngine {
 
     targetFov += Math.min(6, speed * 0.42);
     if (this.vel.y < -8) targetFov += Math.min(4, (-this.vel.y - 8) * 0.3);
-    if (this.fovOverride !== null) targetFov = this.fovOverride;
+    if (this.fovOverride !== null) {
+      targetFov = this.fovOverride;
+    } else {
+      targetFov = computeAdaptiveVerticalFov(targetFov, this.camera.aspect);
+    }
 
     if (dt >= 1) {
       this.camera.position.copy(_camDesiredPos);
@@ -2823,6 +2823,8 @@ export class GameEngine {
     window.clearTimeout(this.animFrameId);
     cancelAnimationFrame(this.animFrameId);
     window.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.debugColliderGroup.removeFromParent();
     this.debugSensorGroup.removeFromParent();
     if (this.spikeEnvRT) this.spikeEnvRT.dispose();

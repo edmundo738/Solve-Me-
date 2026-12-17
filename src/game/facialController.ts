@@ -103,6 +103,9 @@ export class FacialController {
   private blinkProgress = -1;
   private queuedDoubleBlink = false;
 
+  // Locomotion: eyes gently CLOSED while walking / running
+  private locoClose = 0;
+
   // Multi-speed animated channels
   private pupilX = 0;
   private pupilY = 0;
@@ -131,6 +134,7 @@ export class FacialController {
     this.blinkWaitTimer = 1.8 + Math.random() * 1.8;
     this.blinkProgress = -1;
     this.queuedDoubleBlink = false;
+    this.locoClose = 0;
     this.pupilX = 0;
     this.pupilY = 0;
     this.browCurrAngle = MOOD_PRESETS.calm.browAngle;
@@ -268,6 +272,18 @@ export class FacialController {
         smearY = 0.88;
       }
     }
+
+    // Locomotion: the clay strides with its eyes gently CLOSED (walk & run).
+    // Reopens smoothly when it stops. Dedicated moods keep their own art
+    // (effort grit, dizzy spirals, land squeeze, jump focus).
+    const locoMood =
+      this.activeMood === 'effort' ||
+      this.activeMood === 'dizzy' ||
+      this.activeMood === 'land' ||
+      this.activeMood === 'jump_start';
+    const locoTarget = ctx.grounded && ctx.horizSpeed > 0.8 && !locoMood ? 1 : 0;
+    this.locoClose += (locoTarget - this.locoClose) * (1 - Math.exp(-11 * dt));
+    if (this.locoClose > 0.001) blinkFactor = Math.max(blinkFactor, this.locoClose);
 
     // 2. Fast Smooth Pupils (~0.08s lerp) — eyes move BEFORE body finishes rotating
     const pupilTargetX = THREE.MathUtils.clamp(ctx.gazeTargetX, -1, 1);

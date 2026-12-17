@@ -6,6 +6,13 @@ import {
   type ProceduralTextureSet,
 } from '../../game/materials';
 import { createClayPlayerRig, type ClayPlayerRig } from '../../game/models';
+import {
+  applyDirectionalShadowConfig,
+  computeAdaptiveVerticalFov,
+  computeSafeAnisotropy,
+  createCompatibleRenderer,
+  detectSoftwareGl,
+} from '../../game/rendererConfig';
 import { SHAPE_SPECS, type InputState, type ShapeForm } from '../../game/types';
 import {
   DEFAULT_GRID_SETTINGS,
@@ -53,6 +60,24 @@ import {
   saveDevLevelToLocalStorage,
   validateTilePlacementInWorld,
 } from './DemoShowcaseBuilder';
+import { solveAutoRotation } from '../adaptation/AutoRotationSolver';
+import { planRoadAdaptation, isRoadManaged, isBridgeTile, type RoadKind } from '../roads/RoadGraph';
+import { solveWfcRegion } from '../wfc/WfcSolver';
+import { createWindIslandLevelAsset } from './WindIslandMapBuilder';
+import {
+  canEraseInstance,
+  HistoryStack,
+  isCellLocked,
+  partitionLockedForClear,
+  reconcileInstances,
+  type RebuildDrop,
+} from './designerAuthority';
+import {
+  isTerrainManaged,
+  planTerrainAdaptation,
+  precheckTerrainCandidate,
+  type TerrainAdaptationPlan,
+} from '../terrain/TerrainAdaptation';
 
 export type BuilderTool = 'place' | 'erase';
 export type BuilderMode = 'build' | 'play';
@@ -63,6 +88,8 @@ export interface DevBuilderHoverInfo {
   reasons: string[];
   checkedFaces: number;
   occupyingTileName: string | null;
+  /** MISSÃO AUTORIDADE — a peça sob o cursor está `locked`? */
+  locked: boolean;
 }
 
 export interface DevBuilderSnapshot {
@@ -72,6 +99,8 @@ export interface DevBuilderSnapshot {
   rotation: QuarterTurn;
   activeLayerY: number;
   strictConnectors: boolean;
+  autoRotate: boolean;
+  orientationMode: 'auto' | 'manual';
   decorEnabled: boolean;
   decorDensity: number;
   decorSeed: number;
@@ -96,6 +125,9 @@ export interface DevBuilderSnapshot {
   };
   benchmarkReport: RapierComparativeReport | null;
   benchmarkRunning: boolean;
+  /** MISSÃO AUTORIDADE — estados do histórico para a UI (Ctrl+Z / Ctrl+Shift+Z). */
+  undoAvailable: boolean;
+  redoAvailable: boolean;
   lastMessage: string | null;
 }
 
@@ -110,6 +142,9 @@ const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _hitPt = new THREE.Vector3();
 const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+/** MISSÃO WFC — contador para semear runs distintos (seed visível na UI). */
+let wfcRunCounter = 0;
 
 export class DevTileBuilderEngine {
   private container: HTMLElement;
@@ -171,6 +206,14 @@ export class DevTileBuilderEngine {
   private rotation: QuarterTurn = 0;
   private activeLayerY = 0;
   private strictConnectors = true;
+  private autoRotate = true; // MISSION 01: auto-snap de rotação quando a peça não encaixa
+  // MISSÃO ESTRADAS — modo de orientação e indicadores do Lab topológico.
+  private orientationMode: 'auto' | 'manual' = 'auto';
+  private roadOriginId: string | null = null;
+  private roadIndicatorGroup: THREE.Group | null = null;
+  private roadLabelSprites: THREE.Sprite[] = [];
+  private terrainIndicatorGroup: THREE.Group | null = null;
+  private terrainLabelSprites: THREE.Sprite[] = [];
   private decorEnabled = true;
   private decorDensity = 0.7;
   private decorSeed = 2026;
@@ -182,12 +225,17 @@ export class DevTileBuilderEngine {
   private buildPitch = 0.68;
   private buildDist = 26;
 
+  /** MISSÃO AUTORIDADE — histórico de desfazer/refazer + relatório da última reconstrução. */
+  private history = new HistoryStack(50);
+  private lastRebuildDrops: RebuildDrop[] = [];
+
   private hoverInfo: DevBuilderHoverInfo = {
     cell: null,
     canPlace: false,
     reasons: [],
     checkedFaces: 0,
     occupyingTileName: null,
+    locked: false,
   };
 
   private input: InputState = {
@@ -204,6 +252,7 @@ export class DevTileBuilderEngine {
 
   private ready = false;
   private disposed = false;
+  private resizeObserver: ResizeObserver | null = null;
   private animId = 0;
   private lastTs = 0;
   private fpsEma = 60;
@@ -234,40 +283,36 @@ export class DevTileBuilderEngine {
   }
 
   private async initAsync(): Promise<void> {
+    const isSoftwareGl = detectSoftwareGl();
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf6e6cc);
     this.scene.fog = new THREE.Fog(0xf6e6cc, 120, 420);
 
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(54, w / h, 0.15, 750);
+    this.camera = new THREE.PerspectiveCamera(computeAdaptiveVerticalFov(54, w / h), w / h, 0.15, 750);
 
-    this.renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-
+    const initResult = await createCompatibleRenderer({
+      antialias: !isSoftwareGl,
+      isSoftwareGl,
+      width: w,
+      height: h,
+    });
     if (this.disposed) {
-      this.renderer.dispose();
+      initResult.renderer.dispose();
       return;
     }
 
+    this.renderer = initResult.renderer;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
-    await this.renderer.init();
-    if (this.disposed) {
-      this.renderer.dispose();
-      return;
-    }
-
-    this.textures = createProceduralTextures(4);
-    this.tileMaterials = createTileMaterialLibrary(4);
+    const maxAniso = computeSafeAnisotropy(this.renderer, isSoftwareGl, initResult.isAndroid);
+    this.textures = createProceduralTextures(maxAniso);
+    this.tileMaterials = createTileMaterialLibrary(maxAniso);
 
     // Illumination matching Solve-Me world
     const hemi = new THREE.HemisphereLight(0xd6edfa, 0xd47e4e, 1.35);
@@ -276,8 +321,6 @@ export class DevTileBuilderEngine {
 
     const sun = new THREE.DirectionalLight(0xfff1cc, 1.7);
     sun.position.set(34, 48, 26);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 160;
     const d = 44;
@@ -285,7 +328,7 @@ export class DevTileBuilderEngine {
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0012;
+    applyDirectionalShadowConfig(sun, initResult.shadowConfig);
     this.scene.add(sun);
 
     const rim = new THREE.DirectionalLight(0xffcb8c, 0.5);
@@ -383,6 +426,10 @@ export class DevTileBuilderEngine {
     this.rebuildGhostGeometry();
 
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(this.handleResize);
+      this.resizeObserver.observe(this.container);
+    }
     this.ready = true;
     this.lastTs = performance.now();
     this.emitSnapshot(true);
@@ -416,14 +463,16 @@ export class DevTileBuilderEngine {
     this.tileEntries.clear();
     this.occupancy.clear();
 
-    const validInstances: TileInstance[] = [];
-    for (const inst of this.asset.instances) {
-      const def = this.registry.get(inst.tileId);
-      if (!def) continue;
-      if (!this.occupancy.reserve(inst.instanceId, inst.anchorCell, def.footprint, inst.rotation)) {
-        continue;
-      }
-      validInstances.push(inst);
+    // MISSÃO AUTORIDADE — reconcileInstances devolve o relatório de descartes
+    // (id desconhecido / sobreposição) em vez de os engolir silenciosamente.
+    const { valid: validInstances, drops } = reconcileInstances(
+      this.asset.instances,
+      this.registry,
+      this.occupancy,
+    );
+    this.lastRebuildDrops = drops;
+    for (const inst of validInstances) {
+      const def = this.registry.get(inst.tileId)!;
       const built = this.getOrBuildTileGeometry(def);
       const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
       const mesh = new THREE.Mesh(built.geometry, mats);
@@ -593,6 +642,469 @@ export class DevTileBuilderEngine {
     this.emitSnapshot(true);
   }
 
+  //── MISSÃO ESTRADAS — modo de orientação + adaptação topológica da rede ──
+
+  public setOrientationMode(mode: 'auto' | 'manual'): void {
+    if (this.orientationMode === mode) return;
+    this.orientationMode = mode;
+    this.autoRotate = mode === 'auto';
+    if (mode === 'auto') {
+      const r = this.adaptRoadNetwork();
+      const touched = r.updated + r.added + r.removed;
+      if (touched > 0) {
+        saveDevLevelToLocalStorage(this.asset);
+        this.syncPhysicsWorldFromAsset();
+        this.rebuildDecorations();
+        this.lastMessage = `Orientação Automática · ${touched} peça(s) adaptada(s)${r.added > 0 ? ` · ${r.added} ponte(s)` : ''}`;
+      } else {
+        this.lastMessage = 'Orientação Automática — a adaptação topológica está ativa';
+      }
+    } else {
+      this.lastMessage = 'Orientação Manual — tu controlas o tipo e a rotação';
+    }
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
+  /** Laboratório de estradas: rede limpa, modo Automático, caminho selecionado. */
+  public setupRoadLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('dirt_path_1x1');
+    this.lastMessage =
+      '🧪 Lab Estradas · Orientação Automática — desenha com "Caminho de Terra" ou Estradas: linhas, L, U, T e cruz resolvem sozinhas';
+    this.emitSnapshot(true);
+  }
+
+  /** MISSÃO PONTES — dois topos separados por vazio que se enchem sozinhos. */
+  public setupBridgeLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('road_straight_2x1x2');
+    const add = (x: number, z: number, tileId: string, rotation: QuarterTurn): void => {
+      this.asset.instances.push({
+        instanceId: `bp_${tileId}_${x}_${z}`,
+        tileId,
+        anchorCell: { x, y: 0, z },
+        rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      });
+    };
+    // Estrada E-W (rot90): topos em x=0..1 e x=4..5 → vão de 2 células (x=2,3).
+    add(0, 1, 'road_straight_2x1x2', 90);
+    add(4, 1, 'road_straight_2x1x2', 90);
+    // Caminho N-S: topos em z=5 e z=8 → vão de 2 células (z=6,7).
+    add(0, 5, 'dirt_path_1x1', 0);
+    add(0, 8, 'dirt_path_1x1', 0);
+    this.rebuildWorldFromAsset();
+    const res = this.adaptRoadNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🧪 Lab Pontes · ${res.added} tabuleiro(s) sobre o vazio — apaga um topo e as pontes sem âncora caem sozinhas`;
+    this.emitSnapshot(true);
+  }
+
+  /**
+   * MISSÃO WFC — Wave Function Collapse real sobre o catálogo (12×12 centrado
+   * na origem). Só coloca módulos que passam na validação de pares REAL do
+   * motor; limpa o mapa primeiro (cada clique é um mundo novo).
+   */
+  public runWfcGeneration(): { ok: boolean; added: number; seed: number; backtracks: number; reason?: string } {
+    wfcRunCounter += 1;
+    const seed = (Date.now() + wfcRunCounter * 7919) & 0x7fffffff;
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.clearAllTiles();
+    const res = solveWfcRegion({
+      registry: this.registry,
+      minX: -6,
+      maxX: 5,
+      minZ: -6,
+      maxZ: 5,
+      seed,
+    });
+    if (!res.ok) {
+      this.lastMessage = `· ⚠ WFC falhou: ${res.stats.reason} (seed ${seed})`;
+      this.emitSnapshot(true);
+      return { ok: false, added: 0, seed, backtracks: res.stats.backtracks, reason: res.stats.reason };
+    }
+    let added = 0;
+    for (const p of res.placements) {
+      const inst: TileInstance = {
+        instanceId: p.instanceId,
+        tileId: p.tileId,
+        anchorCell: { ...p.anchor },
+        rotation: p.rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'wfc',
+      };
+      if (this.instantiateTileInstance(inst)) added += 1;
+    }
+    // Conflitos = colisões com peças 🔒 que o clear preservou (autoridade do designer).
+    const conflicts = res.placements.length - added;
+    // adaptação honesta (deve ser quase neutra: o WFC já garante os pares)
+    this.adaptRoadNetwork();
+    this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🎲 WFC · ${added} peças · seed ${seed} · ${res.stats.backtracks} retrocesso(s)${
+      conflicts > 0 ? ` · ⚠ ${conflicts} conflito(s) com 🔒` : ''
+    }`;
+    this.emitSnapshot(true);
+    return { ok: true, added, seed, backtracks: res.stats.backtracks };
+  }
+
+  /**
+   * MAPA ILHA DO VENTO — teste "Sonic × Mario": pradaria de relva, circuito
+   * de caminho, subida de plataformas até ao encaixe no cume. Construído só
+   * com peças do catálogo e validado com o validador real (nasce estável).
+   */
+  public loadWindIslandMap(): { ok: boolean; added: number } {
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.clearAllTiles();
+    const asset = createWindIslandLevelAsset(this.registry);
+    let added = 0;
+    for (const inst of asset.instances) {
+      if (this.instantiateTileInstance({ ...inst })) added += 1;
+    }
+    this.adaptRoadNetwork(); // nasce no ponto fixo → não deve alterar nada
+    this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🗺️ Ilha do Vento · ${added} peças · relva → circuito → escada → cume (encaixe)`;
+    this.emitSnapshot(true);
+    return { ok: true, added };
+  }
+
+  private isAutoAdapt(): boolean {
+    return this.orientationMode === 'auto';
+  }
+
+  /**
+   * Recalcula TODA a rede gerida (colocação/remoção/movimento) e aplica apenas
+   * as peças cujo tipo ou rotação mudou. Determinístico e idempotente.
+   * Retorna quantas peças foram atualizadas.
+   */
+  private adaptRoadNetwork(): { updated: number; added: number; removed: number } {
+    if (this.orientationMode !== 'auto') return { updated: 0, added: 0, removed: 0 };
+    const plan = planRoadAdaptation(this.asset.instances, this.registry);
+    // MISSÃO PONTES — primeiro as remoções (pontes sem âncora), depois os
+    // tabuleiros novos sobre o vazio, por fim as trocas de peça/rotação.
+    let removed = 0;
+    for (const id of plan.removals) if (this.removeTileInstance(id)) removed++;
+    let added = 0;
+    for (const a of plan.additions) {
+      const inst: TileInstance = {
+        instanceId: a.instanceId,
+        tileId: a.tileId,
+        anchorCell: { ...a.anchor },
+        rotation: a.rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      };
+      if (this.instantiateTileInstance(inst)) added++;
+    }
+    const updated = this.applyTileChanges(plan.changes);
+    this.updateRoadIndicators(plan.nodes);
+    if (removed > 0 || added > 0 || updated > 0) {
+      saveDevLevelToLocalStorage(this.asset);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+    }
+    return { updated, added, removed };
+  }
+
+  /** Cria instância + malha + ocupação (caminho partilhado com a colocação). */
+  private instantiateTileInstance(inst: TileInstance): boolean {
+    const def = this.registry.get(inst.tileId);
+    if (!def) return false;
+    if (!this.occupancy.reserve(inst.instanceId, inst.anchorCell, def.footprint, inst.rotation)) {
+      return false;
+    }
+    this.asset.instances.push(inst);
+    const built = this.getOrBuildTileGeometry(def);
+    const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+    const mesh = new THREE.Mesh(built.geometry, mats);
+    const anchorPos = gridToWorldAnchor(inst.anchorCell, this.asset.gridSettings);
+    mesh.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
+    mesh.rotation.y = quarterTurnToRadians(inst.rotation);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.tilesGroup.add(mesh);
+    this.tileEntries.set(inst.instanceId, { instance: inst, def, built, mesh });
+    return true;
+  }
+
+  /** Remove instância + malha + ocupação (a geometria é partilhada — não se dispose). */
+  private removeTileInstance(instanceId: string): boolean {
+    const entry = this.tileEntries.get(instanceId);
+    if (!entry) return false;
+    // MISSÃO AUTORIDADE — a adaptação nunca remove peças bloqueadas.
+    if (!canEraseInstance(this.asset.instances.find((t) => t.instanceId === instanceId)).ok) {
+      return false;
+    }
+    this.tilesGroup.remove(entry.mesh);
+    this.tileEntries.delete(instanceId);
+    this.occupancy.release(instanceId);
+    this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== instanceId);
+    return true;
+  }
+
+  /** MISSÃO TERRA — recalcula faces incompatíveis do terreno e converte o que dá. */
+  private adaptTerrainNetwork(): { updated: number; unresolved: number } {
+    if (this.orientationMode !== 'auto') return { updated: 0, unresolved: 0 };
+    const plan = planTerrainAdaptation(this.asset.instances, this.registry);
+    const updated = this.applyTileChanges(plan.changes);
+    this.updateTerrainIndicators(plan);
+    if (updated > 0) {
+      saveDevLevelToLocalStorage(this.asset);
+      this.syncPhysicsWorldFromAsset();
+      this.rebuildDecorations();
+    }
+    return { updated, unresolved: plan.unresolved.length };
+  }
+
+  /**
+   * Aplica trocas de peça (tileId + rotação) com swap de ocupação e rollback
+   * local por mudança. Só reconstrói as malhas afetadas.
+   */
+  private applyTileChanges(
+    changes: readonly { instanceId: string; tileId: string; rotation: QuarterTurn }[],
+  ): number {
+    let updated = 0;
+    for (const ch of changes) {
+      const entry = this.tileEntries.get(ch.instanceId);
+      const inst = entry?.instance;
+      if (!entry || !inst) continue;
+      const newDef = this.registry.get(ch.tileId);
+      if (!newDef) continue;
+      // Swap de ocupação com rollback local se a nova rotação não couber.
+      this.occupancy.release(inst.instanceId);
+      const ok = this.occupancy.reserve(inst.instanceId, inst.anchorCell, newDef.footprint, ch.rotation);
+      if (!ok) {
+        this.occupancy.reserve(inst.instanceId, inst.anchorCell, entry.def.footprint, inst.rotation);
+        continue;
+      }
+      const oldMesh = entry.mesh;
+      const meshPos = oldMesh.position.clone();
+      inst.tileId = ch.tileId;
+      inst.rotation = ch.rotation;
+      const built = this.getOrBuildTileGeometry(newDef);
+      const mats = this.tileMaterials.getMaterialsForSlots(built.materialSlots);
+      const mesh = new THREE.Mesh(built.geometry, mats);
+      mesh.position.copy(meshPos);
+      mesh.rotation.y = quarterTurnToRadians(ch.rotation);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.tilesGroup.remove(oldMesh);
+      this.tilesGroup.add(mesh);
+      this.tileEntries.set(ch.instanceId, { instance: inst, def: newDef, built, mesh });
+      updated++;
+    }
+    return updated;
+  }
+
+  private clearRoadIndicators(): void {
+    for (const sprite of this.roadLabelSprites) {
+      sprite.parent?.remove(sprite);
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.roadLabelSprites = [];
+  }
+
+  /** Indicadores do Lab: etiqueta topológica (I/F/R/C/T/X) + bandeira de origem. */
+  private updateRoadIndicators(
+    nodes: {
+      instanceId: string;
+      tileId?: string;
+      kind: RoadKind;
+      anchor: { x: number; y: number; z: number };
+    }[],
+  ): void {
+    if (!this.roadIndicatorGroup) {
+      this.roadIndicatorGroup = new THREE.Group();
+      this.roadIndicatorGroup.name = 'road_indicators';
+      this.scene.add(this.roadIndicatorGroup);
+    }
+    this.clearRoadIndicators();
+    const LABEL: Record<RoadKind, { text: string; color: string }> = {
+      isolated: { text: 'I', color: '#94a3b8' },
+      end: { text: 'F', color: '#fbbf24' },
+      straight: { text: 'R', color: '#34d399' },
+      curve: { text: 'C', color: '#60a5fa' },
+      t: { text: 'T', color: '#c084fc' },
+      cross: { text: 'X', color: '#f87171' },
+    };
+    for (const node of nodes) {
+      // MISSÃO PONTES — tabuleiros recebem a letra própria P (ciano).
+      const meta = node.tileId && isBridgeTile(node.tileId)
+        ? { text: 'P', color: '#22d3ee' }
+        : LABEL[node.kind];
+      const sprite = makeLabelSprite(meta.text, meta.color);
+      const world = gridToWorldAnchor(node.anchor, this.asset.gridSettings);
+      sprite.position.set(world.x, world.y + 1.8, world.z);
+      sprite.scale.set(0.9, 0.9, 1);
+      this.roadIndicatorGroup.add(sprite);
+      this.roadLabelSprites.push(sprite);
+    }
+    let origin =
+      (this.roadOriginId ? nodes.find((n) => n.instanceId === this.roadOriginId) : undefined) ??
+      nodes[0];
+    if (origin) {
+      this.roadOriginId = origin.instanceId;
+      const world = gridToWorldAnchor(origin.anchor, this.asset.gridSettings);
+      const flag = makeLabelSprite('★', '#f6c453');
+      flag.position.set(world.x, world.y + 2.7, world.z);
+      flag.scale.set(1.1, 1.1, 1);
+      this.roadIndicatorGroup.add(flag);
+      this.roadLabelSprites.push(flag);
+    } else {
+      this.roadOriginId = null;
+    }
+  }
+
+  /** Gate do modo Automático para peças de terreno (pré-check puro, barato). */
+  private terrainGate(cell: GridOffset): { active: boolean; ok: boolean; reason: string } {
+    if (!this.isAutoAdapt()) return { active: false, ok: true, reason: '' };
+    if (isRoadManaged(this.selectedTileId)) return { active: false, ok: true, reason: '' };
+    if (!isTerrainManaged(this.selectedTileId, this.registry)) return { active: false, ok: true, reason: '' };
+    const pre = precheckTerrainCandidate(
+      this.asset.instances,
+      { tileId: this.selectedTileId, anchor: cell, rotation: this.rotation },
+      this.registry
+    );
+    return {
+      active: true,
+      ok: pre.ok,
+      reason: pre.ok ? '' : pre.reason || 'Sem peça de adaptação para esta fronteira',
+    };
+  }
+
+  /**\U0001F9EA Laboratório de terreno: fronteiras cruas que a adaptação conserta na hora. */
+  public setupTerrainLab(): void {
+    this.clearAllTiles();
+    this.orientationMode = 'auto';
+    this.autoRotate = true;
+    this.tool = 'place';
+    this.setSelectedTile('grass_flat_1x1');
+    const add = (x: number, z: number, tileId: string, rotation: QuarterTurn = 0): void => {
+      this.asset.instances.push({
+        instanceId: `lab_${x}_${z}`,
+        tileId,
+        anchorCell: { x, y: 0, z },
+        rotation,
+        variantId: 'base',
+        locked: false,
+        origin: 'manual',
+      });
+    };
+    // Remendo A: campo de relva 5×5 com bloco de terra 2×2 no meio (fronteira crua).
+    for (let x = 4; x <= 8; x++) {
+      for (let z = 4; z <= 8; z++) {
+        const isDirt = x >= 5 && x <= 6 && z >= 5 && z <= 6;
+        add(x, z, isDirt ? 'dirt_flat_1x1' : 'grass_flat_1x1');
+      }
+    }
+    // Remendo B: terra junto a laje 0,75m e a relva (duas fronteiras distintas).
+    add(4, 10, 'dirt_flat_1x1');
+    add(5, 10, 'dirt_flat_1x1');
+    add(6, 10, 'rock_ledge_1x1');
+    add(4, 11, 'grass_flat_1x1');
+    add(5, 11, 'grass_flat_1x1');
+    // Remendo C: par de declives (cordilheira) — lados livres, válidos já à entrada.
+    add(10, 4, 'grass_slope_half_1x1', 0);
+    add(10, 5, 'grass_slope_half_1x1', 180);
+    this.rebuildWorldFromAsset();
+    const res = this.adaptTerrainNetwork();
+    saveDevLevelToLocalStorage(this.asset);
+    this.syncPhysicsWorldFromAsset();
+    this.rebuildDecorations();
+    this.lastMessage = `🧪 Lab Terreno · ${res.updated} célula(s) adaptada(s)${res.unresolved > 0 ? ` · ⚠ ${res.unresolved} sem peça` : ''} — desenha relva/terra/pedra e as fronteiras resolvem-se sozinhas`;
+    this.emitSnapshot(true);
+  }
+
+  private clearTerrainIndicators(): void {
+    for (const sprite of this.terrainLabelSprites) {
+      sprite.parent?.remove(sprite);
+      const mat = sprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.terrainLabelSprites = [];
+  }
+
+  /** Indicadores do Lab Terreno: S declive · T transição · E borda · C canto · L laje · K penhasco · W água · ⚠ conflito sem peça. */
+  private updateTerrainIndicators(plan: TerrainAdaptationPlan): void {
+    if (!this.terrainIndicatorGroup) {
+      this.terrainIndicatorGroup = new THREE.Group();
+      this.terrainIndicatorGroup.name = 'terrain_indicators';
+      this.scene.add(this.terrainIndicatorGroup);
+    }
+    this.clearTerrainIndicators();
+    const LETTER: Array<[RegExp, string, string]> = [
+      [/slope/, 'S', '#f59e0b'],
+      [/corner/, 'C', '#a78bfa'],
+      [/ledge/, 'L', '#94a3b8'],
+      [/edge/, 'E', '#4ade80'],
+      [/cliff/, 'K', '#cbd5e1'],
+      [/water_shore/, 'W', '#22d3ee'],
+    ];
+    const unresolvedIds = new Set(plan.unresolved.map((u) => u.instanceId));
+    for (const inst of this.asset.instances) {
+      if (!isTerrainManaged(inst.tileId, this.registry)) continue;
+      const def = this.registry.get(inst.tileId);
+      if (!def) continue;
+      let letter: string | null = null;
+      let color = '#38bdf8';
+      if (def.category === 'transition') {
+        letter = 'T';
+      } else {
+        for (const [re, l, c] of LETTER) {
+          if (re.test(inst.tileId)) {
+            letter = l;
+            color = c;
+            break;
+          }
+        }
+      }
+      const world = gridToWorldAnchor(inst.anchorCell, this.asset.gridSettings);
+      if (letter) {
+        const sprite = makeLabelSprite(letter, color);
+        sprite.position.set(world.x, world.y + 1.6, world.z);
+        sprite.scale.set(0.8, 0.8, 1);
+        this.terrainIndicatorGroup.add(sprite);
+        this.terrainLabelSprites.push(sprite);
+      }
+      if (unresolvedIds.has(inst.instanceId)) {
+        const warn = makeLabelSprite('⚠', '#ef4444');
+        warn.position.set(world.x, world.y + 2.5, world.z);
+        warn.scale.set(1, 1, 1);
+        this.terrainIndicatorGroup.add(warn);
+        this.terrainLabelSprites.push(warn);
+      }
+    }
+  }
+
+  public setAutoRotate(enabled: boolean): void {
+    this.autoRotate = enabled;
+    if (this.hoverInfo.cell) this.evaluateHoverAtCell(this.hoverInfo.cell);
+    this.emitSnapshot(true);
+  }
+
   public setDecorOptions(enabled: boolean, density?: number, seed?: number): void {
     this.decorEnabled = enabled;
     if (density !== undefined) this.decorDensity = density;
@@ -611,10 +1123,93 @@ export class DevTileBuilderEngine {
   }
 
   public clearAllTiles(): void {
+    // MISSÃO AUTORIDADE — limpar preserva as peças bloqueadas (e as células lockedCells).
+    if (this.asset.instances.length > 0) this.pushUndo();
+    const { keep } = partitionLockedForClear(this.asset.instances);
+    const lockedCells = [...this.asset.blueprint.lockedCells];
     this.asset = createEmptyLevelAsset(`dev_${Date.now()}`, 'Fase Dev Limpa');
+    this.asset.blueprint.lockedCells = lockedCells;
+    this.asset.instances = keep;
     this.rebuildWorldFromAsset();
+    this.roadOriginId = null;
+    this.clearRoadIndicators();
+    this.clearTerrainIndicators();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = 'Grelha limpa. Escolhe uma peça e clica para construir!';
+    this.lastMessage =
+      keep.length > 0
+        ? `Grelha limpa · 🔒 ${keep.length} peça(s) bloqueada(s) mantida(s) — desfazer (Ctrl+Z) traz o resto`
+        : 'Grelha limpa. Escolhe uma peça e clica para construir!';
+    this.emitSnapshot(true);
+  }
+
+  // ─── MISSÃO AUTORIDADE — desfazer/refazer + bloqueio de peças ──────────────
+
+  private pushUndo(): void {
+    this.history.push(serializeLevelAsset(this.asset));
+  }
+
+  public undo(): void {
+    if (!this.ready) return;
+    const prev = this.history.undo(serializeLevelAsset(this.asset));
+    if (prev === null) {
+      this.lastMessage = 'Nada a desfazer';
+      this.emitSnapshot(true);
+      return;
+    }
+    this.restoreAsset(prev, '↩ Desfeito');
+  }
+
+  public redo(): void {
+    if (!this.ready) return;
+    const next = this.history.redo(serializeLevelAsset(this.asset));
+    if (next === null) {
+      this.lastMessage = 'Nada a refazer';
+      this.emitSnapshot(true);
+      return;
+    }
+    this.restoreAsset(next, '↪ Refeito');
+  }
+
+  private restoreAsset(json: string, label: string): void {
+    try {
+      this.asset = parseLevelAsset(json);
+      this.rebuildWorldFromAsset();
+      this.roadOriginId = null;
+      this.clearRoadIndicators();
+      this.clearTerrainIndicators();
+      saveDevLevelToLocalStorage(this.asset);
+      if (this.mode === 'play') this.spawnPlayerInWorld();
+      this.lastMessage = label;
+    } catch {
+      this.lastMessage = '⚠ Falha ao restaurar estado anterior';
+    }
+    this.emitSnapshot(true);
+  }
+
+  /** Bloqueia/desbloqueia a peça sob o cursor (tecla L / botão 🔒). */
+  public toggleLockAtHover(): void {
+    if (!this.ready || this.mode !== 'build') return;
+    const cell = this.hoverInfo.cell;
+    if (!cell) {
+      this.lastMessage = 'Sem célula sob o cursor para bloquear';
+      this.emitSnapshot(true);
+      return;
+    }
+    const occId = this.occupancy.getOccupantAt(cell);
+    if (!occId) {
+      this.lastMessage = 'Sem peça para bloquear nesta célula';
+      this.emitSnapshot(true);
+      return;
+    }
+    const inst = this.asset.instances.find((t) => t.instanceId === occId);
+    if (!inst) return;
+    const name = this.tileEntries.get(occId)?.def.name ?? occId;
+    inst.locked = !inst.locked;
+    saveDevLevelToLocalStorage(this.asset);
+    this.lastMessage = inst.locked
+      ? `🔒 ${name} bloqueada — não apaga (X), não adapta nem limpa; L desbloqueia`
+      : `🔓 ${name} desbloqueada`;
+    this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
 
@@ -625,11 +1220,21 @@ export class DevTileBuilderEngine {
   public importJson(rawJson: string): { ok: boolean; error?: string } {
     try {
       const parsed = parseLevelAsset(rawJson);
+      const total = parsed.instances.length;
+      this.pushUndo();
       this.asset = parsed;
       this.rebuildWorldFromAsset();
       saveDevLevelToLocalStorage(this.asset);
       if (this.mode === 'play') this.spawnPlayerInWorld();
-      this.lastMessage = `JSON importado com sucesso (${parsed.instances.length} peças)`;
+      // MISSÃO AUTORIDADE — nunca descartar em silêncio: relatar o que não sobreviveu.
+      const drops = this.lastRebuildDrops;
+      this.lastMessage =
+        drops.length > 0
+          ? `JSON importado (${total - drops.length}/${total} peças) · ⚠ ${drops.length} descartada(s): ${drops
+              .slice(0, 3)
+              .map((d) => `${d.tileId}@(${d.cell.x},${d.cell.y},${d.cell.z})`)
+              .join(', ')}${drops.length > 3 ? '…' : ''}`
+          : `JSON importado com sucesso (${total} peças)`;
       this.emitSnapshot(true);
       return { ok: true };
     } catch (err) {
@@ -766,6 +1371,7 @@ export class DevTileBuilderEngine {
         reasons: [],
         checkedFaces: 0,
         occupyingTileName: null,
+        locked: false,
       };
       return;
     }
@@ -781,6 +1387,7 @@ export class DevTileBuilderEngine {
         reasons: ['Fora dos limites da grelha'],
         checkedFaces: 0,
         occupyingTileName: null,
+        locked: false,
       };
       return;
     }
@@ -791,42 +1398,104 @@ export class DevTileBuilderEngine {
   private evaluateHoverAtCell(cell: GridOffset): void {
     const occId = this.occupancy.getOccupantAt(cell);
     const occName = occId ? this.tileEntries.get(occId)?.def.name ?? occId : null;
+    const occLocked = occId
+      ? this.asset.instances.find((t) => t.instanceId === occId)?.locked === true
+      : false;
 
     if (this.tool === 'erase') {
       this.ghostGroup.visible = false;
       this.hoverInfo = {
         cell,
-        canPlace: Boolean(occId),
-        reasons: occId ? [`Clique para remover ${occName}`] : ['Célula vazia'],
+        canPlace: Boolean(occId) && !occLocked,
+        reasons: !occId
+          ? ['Célula vazia']
+          : occLocked
+            ? [`🔒 ${occName} bloqueada — L para desbloquear`]
+            : [`Clique para remover ${occName}`],
         checkedFaces: 0,
         occupyingTileName: occName,
+        locked: occLocked,
       };
       this.emitSnapshot(false);
       return;
     }
 
-    const check = validateTilePlacementInWorld(
+    let check = validateTilePlacementInWorld(
       { tileId: this.selectedTileId, anchor: cell, rotation: this.rotation },
       this.asset.instances,
       this.registry,
       this.occupancy
     );
+    // MISSION 01 — preview: se a rotação atual não encaixa, mostra a que encaixa
+    // (sem alterar o estado do utilizador; só a colocação confirma).
+    let previewRotation = this.rotation;
+    const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && (isRoadManaged(this.selectedTileId) || isTerrainManaged(this.selectedTileId, this.registry)))) {
+      const solved = solveAutoRotation({
+        tileId: this.selectedTileId,
+        anchor: cell,
+        currentRotation: this.rotation,
+        existing: this.asset.instances,
+        registry: this.registry,
+        occupancy: this.occupancy,
+        requireConnectors: this.strictConnectors,
+      });
+      const solvedOk = this.strictConnectors ? solved.check.canPlace : solved.check.occupancyOk;
+      if (solvedOk && solved.rotation !== this.rotation) {
+        previewRotation = solved.rotation;
+        check = solved.check;
+      }
+    }
 
-    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    // Modo Automático: tipo/rotação são decisão da adaptação topológica
+    // (estradas → adaptRoadNetwork; terreno → precheckTerrainCandidate).
+    const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const terrainGate = this.terrainGate(cell);
+    const allowed = managedAuto
+      ? check.occupancyOk
+      : terrainGate.active
+        ? terrainGate.ok
+        : this.strictConnectors
+          ? check.canPlace
+          : check.occupancyOk;
+    // MISSÃO AUTORIDADE — células bloqueadas (lockedCells) não aceitam construção.
+    const cellLocked = isCellLocked(this.asset.blueprint.lockedCells, cell);
+    const effAllowed = allowed && !cellLocked;
     const anchorPos = gridToWorldAnchor(cell, this.asset.gridSettings);
     this.ghostGroup.position.set(anchorPos.x, anchorPos.y, anchorPos.z);
     this.ghostGroup.visible = true;
     if (this.ghostMesh) {
-      this.ghostMesh.material = allowed ? this.ghostValidMat : this.ghostInvalidMat;
+      this.ghostMesh.material = effAllowed ? this.ghostValidMat : this.ghostInvalidMat;
+      this.ghostMesh.rotation.y = quarterTurnToRadians(previewRotation);
     }
-    (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(allowed ? 0x2ea06c : 0xd94436);
+    // A caixa da footprint é filho do ghostGroup com offset LOCAL centralizado
+    // para a rotação; se só rodarmos sem recalcular o offset (como no
+    // rebuildGhostGeometry), ela fica deslocada e parecer cortar o vizinho.
+    const selDef = this.registry.get(this.selectedTileId);
+    if (selDef) {
+      const fp = selDef.footprint;
+      const cs = this.asset.gridSettings.cellSize;
+      const centerLocal = rotateXZ(
+        (fp.x - 1) * cs.x * 0.5,
+        (fp.z - 1) * cs.z * 0.5,
+        previewRotation
+      );
+      this.ghostBox.position.set(centerLocal.x, fp.y * cs.y * 0.5, centerLocal.z);
+    }
+    this.ghostBox.rotation.y = quarterTurnToRadians(previewRotation);
+    (this.ghostBox.material as THREE.LineBasicMaterial).color.setHex(effAllowed ? 0x2ea06c : 0xd94436);
 
     this.hoverInfo = {
       cell,
-      canPlace: allowed,
-      reasons: check.reasons,
+      canPlace: effAllowed,
+      reasons: cellLocked
+        ? ['🔒 Célula bloqueada (lockedCells)']
+        : terrainGate.active && !terrainGate.ok
+          ? [terrainGate.reason]
+          : check.reasons,
       checkedFaces: check.checkedFaces,
       occupyingTileName: occName,
+      locked: occLocked,
     };
     this.emitSnapshot(false);
   }
@@ -840,6 +1509,13 @@ export class DevTileBuilderEngine {
     if (forceErase || this.tool === 'erase') {
       const occId = this.occupancy.getOccupantAt(cell);
       if (!occId) return;
+      const gate = canEraseInstance(this.asset.instances.find((t) => t.instanceId === occId));
+      if (!gate.ok) {
+        this.lastMessage = gate.reason ?? '🔒 Peça bloqueada';
+        this.emitSnapshot(true);
+        return;
+      }
+      this.pushUndo();
       const entry = this.tileEntries.get(occId);
       if (entry) {
         this.tilesGroup.remove(entry.mesh);
@@ -847,6 +1523,12 @@ export class DevTileBuilderEngine {
       }
       this.occupancy.release(occId);
       this.asset.instances = this.asset.instances.filter((t) => t.instanceId !== occId);
+      // MISSÃO ESTRADAS/PONTES — remover recalcula a rede DEPOIS de a peça
+      // sair da lista (pontes sem âncora caem; vazio entre topos refill).
+      if (this.isAutoAdapt()) {
+        this.adaptRoadNetwork();
+        this.adaptTerrainNetwork();
+      }
       this.syncPhysicsWorldFromAsset();
       this.rebuildDecorations();
       saveDevLevelToLocalStorage(this.asset);
@@ -856,22 +1538,61 @@ export class DevTileBuilderEngine {
       return;
     }
 
+    // MISSÃO AUTORIDADE — lockedCells: o designer proibiu construção aqui.
+    if (isCellLocked(this.asset.blueprint.lockedCells, cell)) {
+      this.lastMessage = '🔒 Célula bloqueada (lockedCells) — não se constrói aqui';
+      this.emitSnapshot(true);
+      return;
+    }
+
     const def = this.registry.get(this.selectedTileId);
     if (!def) return;
-    const check = validateTilePlacementInWorld(
+    let check = validateTilePlacementInWorld(
       { tileId: def.id, anchor: cell, rotation: this.rotation },
       this.asset.instances,
       this.registry,
       this.occupancy
     );
+    // MISSION 01 — se a rotação atual bloqueia, procura automaticamente a que encaixa.
+    let autoApplied = false;
+    const currentOk = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    if (!currentOk && this.autoRotate && !(this.isAutoAdapt() && (isRoadManaged(this.selectedTileId) || isTerrainManaged(this.selectedTileId, this.registry)))) {
+      const solved = solveAutoRotation({
+        tileId: def.id,
+        anchor: cell,
+        currentRotation: this.rotation,
+        existing: this.asset.instances,
+        registry: this.registry,
+        occupancy: this.occupancy,
+        requireConnectors: this.strictConnectors,
+      });
+      const solvedOk = this.strictConnectors ? solved.check.canPlace : solved.check.occupancyOk;
+      if (solvedOk && solved.rotation !== this.rotation) {
+        this.rotation = solved.rotation;
+        check = solved.check;
+        autoApplied = true;
+        this.rebuildGhostGeometry();
+      }
+    }
 
-    const allowed = this.strictConnectors ? check.canPlace : check.occupancyOk;
+    // Modo Automático: tipo/rotação são decisão da adaptação topológica
+    // (estradas → adaptRoadNetwork; terreno → precheckTerrainCandidate).
+    const managedAuto = this.isAutoAdapt() && isRoadManaged(this.selectedTileId);
+    const terrainGate = this.terrainGate(cell);
+    const allowed = managedAuto
+      ? check.occupancyOk
+      : terrainGate.active
+        ? terrainGate.ok
+        : this.strictConnectors
+          ? check.canPlace
+          : check.occupancyOk;
     if (!allowed) {
-      this.lastMessage = `Bloqueado: ${check.reasons[0] ?? 'Incompatível'}`;
+      this.lastMessage = `Bloqueado: ${terrainGate.active && !terrainGate.ok ? terrainGate.reason : check.reasons[0] ?? 'Incompatível'}`;
       this.emitSnapshot(true);
       return;
     }
 
+    this.pushUndo();
     const instanceId = `tile_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
     this.occupancy.reserve(instanceId, cell, def.footprint, this.rotation);
     const inst: TileInstance = {
@@ -896,10 +1617,22 @@ export class DevTileBuilderEngine {
     this.tilesGroup.add(mesh);
     this.tileEntries.set(instanceId, { instance: inst, def, built, mesh });
 
+    // MISSÃO ESTRADAS/TERRA — a colocação dispara a adaptação da família certa.
+    const roadRes = this.isAutoAdapt() && isRoadManaged(def.id)
+      ? this.adaptRoadNetwork()
+      : { updated: 0, added: 0, removed: 0 };
+    let terrainUpdated = 0;
+    let terrainUnresolved = 0;
+    if (this.isAutoAdapt() && !isRoadManaged(def.id) && isTerrainManaged(def.id, this.registry)) {
+      const tr = this.adaptTerrainNetwork();
+      terrainUpdated = tr.updated;
+      terrainUnresolved = tr.unresolved;
+    }
+
     this.syncPhysicsWorldFromAsset();
     this.rebuildDecorations();
     saveDevLevelToLocalStorage(this.asset);
-    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°`;
+    this.lastMessage = `Colocada ${def.name} em (${cell.x},${cell.y},${cell.z}) · ${this.rotation}°${autoApplied ? ' · auto-rotação' : ''}${roadRes.updated > 0 ? ` · rede: ${roadRes.updated} peça(s)` : ''}${roadRes.added > 0 ? ` · 🌉 ${roadRes.added} ponte(s)` : ''}${roadRes.removed > 0 ? ` · −${roadRes.removed} ponte(s)` : ''}${terrainUpdated > 0 ? ` · terreno: ${terrainUpdated} célula(s)` : ''}${terrainUnresolved > 0 ? ` · ⚠ ${terrainUnresolved} conflito(s) sem peça` : ''}`;
     this.evaluateHoverAtCell(cell);
     this.emitSnapshot(true);
   }
@@ -1069,6 +1802,8 @@ export class DevTileBuilderEngine {
       rotation: this.rotation,
       activeLayerY: this.activeLayerY,
       strictConnectors: this.strictConnectors,
+      autoRotate: this.autoRotate,
+      orientationMode: this.orientationMode,
       decorEnabled: this.decorEnabled,
       decorDensity: this.decorDensity,
       decorSeed: this.decorSeed,
@@ -1093,6 +1828,8 @@ export class DevTileBuilderEngine {
       },
       benchmarkReport: this.benchmarkReport,
       benchmarkRunning: this.benchmarkRunning,
+      undoAvailable: this.history.canUndo,
+      redoAvailable: this.history.canRedo,
       lastMessage: this.lastMessage,
     });
   }
@@ -1101,7 +1838,9 @@ export class DevTileBuilderEngine {
     if (!this.renderer || !this.camera || this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = computeAdaptiveVerticalFov(54, aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -1110,6 +1849,8 @@ export class DevTileBuilderEngine {
     this.disposed = true;
     cancelAnimationFrame(this.animId);
     window.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
 
     this.physicsFacade?.dispose();
     for (const g of this.geometryCache.values()) {
@@ -1133,4 +1874,27 @@ export class DevTileBuilderEngine {
       this.renderer.dispose();
     }
   }
+}
+
+
+/** Etiqueta de topo desenhada em canvas (indicadores do Lab de estradas). */
+function makeLabelSprite(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.font = 'bold 84px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(10, 10, 14, 0.85)';
+    ctx.lineWidth = 8;
+    ctx.strokeText(text, 64, 68);
+    ctx.fillText(text, 64, 68);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
+  return new THREE.Sprite(material);
 }

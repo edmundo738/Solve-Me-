@@ -329,7 +329,7 @@ export class RapierPrototypeBackend implements PhysicsBackend {
       const pm = this.colliderMetadata.get(postHit.collider.handle) ?? hitMeta;
       state.surfaceLabel = `${pm?.label ?? 'Malha'} (Rapier 3D)`;
       state.surfaceMaterialId = pm?.materialId ?? 'rapier_trimesh';
-      state.groundHeight = newPos.y - postHit.timeOfImpact;
+      state.groundHeight = newPos.y - postHit.toi; // rapier 0.12: propriedade é `toi`
     } else {
       state.surfaceNormal = { x: 0, y: 1, z: 0 };
       state.slopeDegrees = 0;
