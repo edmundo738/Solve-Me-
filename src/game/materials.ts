@@ -40,6 +40,9 @@ function createAnimeToonGradient(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
   tex.minFilter = THREE.NearestFilter;
   tex.magFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
@@ -79,7 +82,8 @@ export function createAnimeToonMaterial(opts: {
   mat.emissiveNode = Fn(() => {
     const viewDir = cameraPosition.sub(positionWorld).normalize();
     const nDotV = normalWorld.dot(viewDir).saturate();
-    const fresnel = float(1.0).sub(nDotV).pow(3.2);
+    // Clamp base away from 0 to avoid undefined pow(0.0, y) / NaN on mobile GLSL ES 3.00 GPUs
+    const fresnel = float(1.0).sub(nDotV).max(1e-4).pow(3.2);
     const rim = step(0.32, fresnel).mul(rimAmt);
     const rimContrib = tslColor(rimHex).mul(rim);
     const baseContrib = tslColor(baseEmissive).mul(baseEmissiveStrength);

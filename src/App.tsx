@@ -47,10 +47,34 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [showDev, setShowDev] = useState(false);
+  const [touchOverride, setTouchOverride] = useState<'auto' | 'on' | 'off'>('auto');
+  const [isTouchViewport, setIsTouchViewport] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      'ontouchstart' in window ||
+      window.innerWidth < 1024
+    );
+  });
   const [devBuilderOpen, setDevBuilderOpen] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('devbuilder') === '1' || params.get('editor') === '1';
   });
+
+  useEffect(() => {
+    const update = () => {
+      setIsTouchViewport(
+        window.matchMedia?.('(pointer: coarse)').matches ||
+          'ontouchstart' in window ||
+          window.innerWidth < 1024
+      );
+    };
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  const showTouchControls =
+    touchOverride === 'on' ? true : touchOverride === 'off' ? false : isTouchViewport;
 
   useEffect(() => {
     return subscribeDebug((entry) => {
@@ -250,17 +274,23 @@ export default function App() {
         hud={hud}
         muted={muted}
         showGuide={showGuide}
+        touchEnabled={showTouchControls}
         onSelectShape={handleSelectShape}
         onCyclePerspective={() => engineRef.current?.cyclePerspective()}
         onToggleMute={handleToggleMute}
         onReset={() => engineRef.current?.resetToSpawn()}
         onToggleGuide={() => setShowGuide((prev) => !prev)}
         onSwitchRoom={handleSwitchRoom}
+        onToggleTouchControls={() => setTouchOverride(showTouchControls ? 'off' : 'on')}
         devOpen={showDev}
         onToggleDev={() => setShowDev((prev) => !prev)}
+        onOpenBuilder={() => {
+          setShowDev(false);
+          setDevBuilderOpen(true);
+        }}
       />
 
-      {/* Developer debug menu (tecla ` ou botão 🐛) */}
+      {/* Developer inspector drawer */}
       <DevMenu
         open={showDev}
         engine={engineRef.current}
@@ -271,17 +301,19 @@ export default function App() {
         }}
       />
 
-      {/* Mobile & Touch Controls (always reachable on Android/tablet and usable for testing on PC) */}
-      <TouchControls
-        currentShape={hud.shape}
-        hasCopyTarget={Boolean(hud.nearbyCopyTarget)}
-        copyTargetLabel={hud.nearbyCopyTarget?.label}
-        onMove={handleTouchMove}
-        onJumpStart={() => engineRef.current?.setInput({ jumpPressed: true, jumpHeld: true })}
-        onJumpEnd={() => engineRef.current?.setInput({ jumpHeld: false })}
-        onAction={() => engineRef.current?.setInput({ actionPressed: true })}
-        onCopy={() => engineRef.current?.setInput({ copyPressed: true })}
-      />
+      {/* Mobile & Touch Controls (auto on touch/mobile screens, toggleable on desktop) */}
+      {showTouchControls && (
+        <TouchControls
+          currentShape={hud.shape}
+          hasCopyTarget={Boolean(hud.nearbyCopyTarget)}
+          copyTargetLabel={hud.nearbyCopyTarget?.label}
+          onMove={handleTouchMove}
+          onJumpStart={() => engineRef.current?.setInput({ jumpPressed: true, jumpHeld: true })}
+          onJumpEnd={() => engineRef.current?.setInput({ jumpHeld: false })}
+          onAction={() => engineRef.current?.setInput({ actionPressed: true })}
+          onCopy={() => engineRef.current?.setInput({ copyPressed: true })}
+        />
+      )}
     </main>
   );
 }

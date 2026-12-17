@@ -6,6 +6,13 @@ import {
   type ProceduralTextureSet,
 } from '../../game/materials';
 import { createClayPlayerRig, type ClayPlayerRig } from '../../game/models';
+import {
+  applyDirectionalShadowConfig,
+  computeAdaptiveVerticalFov,
+  computeSafeAnisotropy,
+  createCompatibleRenderer,
+  detectSoftwareGl,
+} from '../../game/rendererConfig';
 import { SHAPE_SPECS, type InputState, type ShapeForm } from '../../game/types';
 import {
   DEFAULT_GRID_SETTINGS,
@@ -245,6 +252,7 @@ export class DevTileBuilderEngine {
 
   private ready = false;
   private disposed = false;
+  private resizeObserver: ResizeObserver | null = null;
   private animId = 0;
   private lastTs = 0;
   private fpsEma = 60;
@@ -275,40 +283,36 @@ export class DevTileBuilderEngine {
   }
 
   private async initAsync(): Promise<void> {
+    const isSoftwareGl = detectSoftwareGl();
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf6e6cc);
     this.scene.fog = new THREE.Fog(0xf6e6cc, 120, 420);
 
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(54, w / h, 0.15, 750);
+    this.camera = new THREE.PerspectiveCamera(computeAdaptiveVerticalFov(54, w / h), w / h, 0.15, 750);
 
-    this.renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(w, h);
-    this.renderer.shadowMap.enabled = true;
-
+    const initResult = await createCompatibleRenderer({
+      antialias: !isSoftwareGl,
+      isSoftwareGl,
+      width: w,
+      height: h,
+    });
     if (this.disposed) {
-      this.renderer.dispose();
+      initResult.renderer.dispose();
       return;
     }
 
+    this.renderer = initResult.renderer;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.container.appendChild(this.renderer.domElement);
 
-    await this.renderer.init();
-    if (this.disposed) {
-      this.renderer.dispose();
-      return;
-    }
-
-    this.textures = createProceduralTextures(4);
-    this.tileMaterials = createTileMaterialLibrary(4);
+    const maxAniso = computeSafeAnisotropy(this.renderer, isSoftwareGl, initResult.isAndroid);
+    this.textures = createProceduralTextures(maxAniso);
+    this.tileMaterials = createTileMaterialLibrary(maxAniso);
 
     // Illumination matching Solve-Me world
     const hemi = new THREE.HemisphereLight(0xd6edfa, 0xd47e4e, 1.35);
@@ -317,8 +321,6 @@ export class DevTileBuilderEngine {
 
     const sun = new THREE.DirectionalLight(0xfff1cc, 1.7);
     sun.position.set(34, 48, 26);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 160;
     const d = 44;
@@ -326,7 +328,7 @@ export class DevTileBuilderEngine {
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0012;
+    applyDirectionalShadowConfig(sun, initResult.shadowConfig);
     this.scene.add(sun);
 
     const rim = new THREE.DirectionalLight(0xffcb8c, 0.5);
@@ -424,6 +426,10 @@ export class DevTileBuilderEngine {
     this.rebuildGhostGeometry();
 
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(this.handleResize);
+      this.resizeObserver.observe(this.container);
+    }
     this.ready = true;
     this.lastTs = performance.now();
     this.emitSnapshot(true);
@@ -1832,7 +1838,9 @@ export class DevTileBuilderEngine {
     if (!this.renderer || !this.camera || this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = computeAdaptiveVerticalFov(54, aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -1841,6 +1849,8 @@ export class DevTileBuilderEngine {
     this.disposed = true;
     cancelAnimationFrame(this.animId);
     window.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
 
     this.physicsFacade?.dispose();
     for (const g of this.geometryCache.values()) {
