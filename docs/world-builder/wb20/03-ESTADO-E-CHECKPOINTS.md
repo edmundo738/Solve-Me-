@@ -553,3 +553,53 @@ Critérios de aceitação todos cobertos: Σ==líquida · zero degenerados · �
 
 ###6. Estado final Round 4.1.1
 A triangulação **nunca ignora um furo, nunca emite triângulos não provados e nunca esconde uma falha** — limites tornados explícitos em tipos, erros e testes. Aguarda revisão do dono antes da **Round 4.2 (paredes laterais)**.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.1.2 — Validação topológica de entrada
+
+**Data:** 2026-12-12 · **Base:** revisão do dono sobre `dd026ad` (aprovação condicionada:3 lacunas na validação ANTES da Round 4.2). Ordem do dono: validar TOPOLOGIA antes de qualquer área, orientação ou ponte — e não trocar rigor por velocidade.
+
+###1. Contornos auto-intersectados (lacuna1)
+- **`hasSelfIntersection(ring)`**: pares de arestas NÃO ADJACENTES (exclui vizinhas e o par de fecho) — cruzamento próprio, sobreposição colinear ou **contacto** (vértice de uma aresta sobre a outra) → inválido.
+- Aplica-se ao **exterior e a cada furo** → `INVALID_INPUT` "auto-intersectado…", `indices: []`, geometria original preservada.
+- Fecha o caso que a validação de área NÃO apanhava: **polígono auto-intersectado com área assinada ≠ 0** (prova: "flor de lis" [(0,0),(4,0),(1,2),(4,4)] — shoelace = 4, rejeitado).
+
+###2. Coordenadas não finitas (lacuna2)
+- **Primeira validação de todas**: `Number.isFinite` em TODOS os vértices do exterior e de cada furo, ANTES de dedupe/área/orientação/ponte → `INVALID_INPUT` "coordenada não finita… (NaN ou Infinity)".
+- Provas: NaN no exterior, `Infinity` no furo #0, e `buildTopSurface` lança `Error(/INVALID_INPUT/ · /não finita/)` — nunca chega ao Ear Clipping.
+
+###3. Contenção e relações entre furos (lacuna3)
+Validação de anéis por ordem determinística:
+1. **furo ↔ exterior**: vértice NA fronteira → "tem de estar estritamente dentro"; aresta a cruzar → "cruza o anel exterior"; **totalmente fora → cai no estágio de ponte → `BRIDGE_NOT_FOUND`** (R4.8 preservado);
+2. **furo ↔ furo**: arestas cruzam → "sobrepostos"; vértice-do-outro na fronteira → "tocam-se"; contenção total (nas duas ordens) → "**aninhados — aninhamento não suportado**";
+3. **ponte nunca atravessa furo algum**: passe ÚNICO com checks obrigatórios (ponto médio dentro do anel, fora do próprio furo e fora de QUALQUER outro furo, inclusive na fronteira) — o passe "relaxado" foi **removido**.
+- `edgeBlocks` colinear corrigido: sobreposição só conta com **comprimento positivo** (midpoint-betweenness) — contacto fim-a-fim entre anéis distintos é legítimo e NÃO é confundido com sobreposição.
+
+###4. Testes — R4.9 (R4.1–R4.8 PRESERVADOS,14/14 no ficheiro)
+| Caso adversarial | Resultado provado |
+|---|---|
+| auto-interseção exterior **área ≠ 0** + auto-interseção em furo | `INVALID_INPUT` "auto-intersectado", `indices:[]`, `vertices` = original |
+| NaN no exterior / `Infinity` no furo / NaN ao builder | `INVALID_INPUT` "não finita" (com localização), builder lança |
+| furo tocando a fronteira do exterior | `INVALID_INPUT` "toca o anel exterior" |
+| furos aninhados (A⊄B e ordem invertida) | `INVALID_INPUT` "aninhados" nas duas ordens |
+| furos sobrepostos (arestas cruzam) / só tocam num canto | `INVALID_INPUT` "sobrepostos" / "tocam-se", `indices:[]` |
+| controlo positivo: furos disjuntos válidos | avança (`ok:true`) |
+
+Critérios mantidos: conservação da área líquida · zero degenerados · zero sobreposição · ∩furos nula · normais +Y · determinismo · falhas explícitas sem malha parcial.
+
+###5. Gates Round 4.1.2 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **87/87** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test25 + topSurface.test14)
+- `npm run test` → **252/253, 22 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **1.03 s, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+
+###6. Limitações explícitas
+- `EARCLIP_IMPOSSIBLE` continua não exercitado por entradas válidas (teorema das duas oresthas) — caminho de segurança documentado.
+- Furo totalmente fora continua a falhar como `BRIDGE_NOT_FOUND` (não `INVALID_INPUT`) para preservar o contrato R4.8 — a falha é igualmente explícita e sem triângulos.
+- Interseção polígono–polígono completa (furos côncavos) continua adiada para a validação final da Round 4.
+- Ponte O(V²·arestas) e par-a-par O(T²) — escala de prova.
+
+###7. Estado final Round 4.1.2
+A entrada agora é validada em TOPOLOGIA completa: simplicidade, finitude e relações de contenção — **só geometria suportada e comprovada chega ao Ear Clipping**. Aguarda revisão do dono antes da **Round 4.2 — exclusivamente paredes laterais** (o dono lembrou: paredes que ACOMPANHEM os contornos reais — reentrâncias, segmentos aproximando curvas e furos — não uma caixa debaixo da superfície).
