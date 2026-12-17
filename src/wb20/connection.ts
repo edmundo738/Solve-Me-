@@ -8,9 +8,11 @@
  *    intenção conhecida do designer.
  *  - Válida + baixo risco + autorizada pelas regras → execução automática.
  *  - Várias soluções plausíveis → PROPOSTA (nunca efetiva sozinha).
- *  - Informação insuficiente / inválida → mantém separadas.
+ *  - Informação insuficiente / inválida → mantém separadas. Intenção
+ *    `unknown` = informação insuficiente → SEPARADAS (nunca autoriza).
  *  - "Uma ligação proposta não se torna efetiva só porque o algoritmo
- *    encontrou uma solução geometricamente possível."
+ *    encontrou uma solução geometricamente possível." — e a confirmação
+ *    REAVALIA o estado atual (proposta não é autorização permanente).
  *
  * A execução automática passa OBRIGATORIAMENTE pelo DCEL: se a geometria
  * da ponte colide ou é estruturalmente inválida, a decisão degrada para
@@ -37,6 +39,12 @@ export interface ConnectionProposal {
   kind: 'bridge' | 'extension';
   outline: Vec2XZ[];
   label: string;
+  /** Contexto de criação — a confirmação REAVALIA o estado atual (Q-002). */
+  aId: RegionId;
+  bId: RegionId;
+  intent: ConnectionIntent;
+  /** Versão do kernel na proposta — diagnóstico de "o mundo mudou?". */
+  worldVersion: number;
 }
 
 export interface ConnectionDecision {
@@ -203,6 +211,71 @@ function pickBridgeMaterial(a: MaterialId, b: MaterialId): MaterialId {
   return 'dirt';
 }
 
+/* ─────────────────── espaço disponível (sensor independente) ─────────────────── */
+
+function segmentsProperCross(
+  p1: Vec2XZ, p2: Vec2XZ, q1: Vec2XZ, q2: Vec2XZ,
+): boolean {
+  const d = (a: Vec2XZ, b: Vec2XZ, c: Vec2XZ): number =>
+    (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+  const d1 = d(q1, q2, p1);
+  const d2 = d(q1, q2, p2);
+  const d3 = d(p1, p2, q1);
+  const d4 = d(p1, p2, q2);
+  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+}
+
+function pointStrictlyInside(p: Vec2XZ, ring: Vec2XZ[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if (a.z > p.z !== b.z > p.z && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function ringsOverlapXZ(a: Vec2XZ[], b: Vec2XZ[]): boolean {
+  for (const [s1a, s1b] of segmentsOf(a)) {
+    for (const [s2a, s2b] of segmentsOf(b)) {
+      if (segmentsProperCross(s1a, s1b, s2a, s2b)) return true;
+    }
+  }
+  // vértice estritamente no interior do outro (cobertura de contenção)
+  for (const v of a) if (pointStrictlyInside(v, b)) return true;
+  for (const v of b) if (pointStrictlyInside(v, a)) return true;
+  return false;
+}
+
+/**
+ * Disponibilidade de espaço INDEPENDENTE do DCEL (Q-002 · requisito A):
+ * a pegada da ponte em XZ sobreposta a outra região OU a outra região na
+ * mesma faixa de altura → espaço não comprovado. Topologia válida não
+ * prova espaço físico — por isso este sensor existe à parte.
+ */
+function spaceOccupant(
+  kernel: WorldKernel,
+  aId: RegionId,
+  bId: RegionId,
+  outline: Vec2XZ[],
+  bridgeBaseY: number,
+  bridgeTopY: number,
+): RegionId | null {
+  for (const { id } of kernel.topology.getAllRegions()) {
+    if (id === aId || id === bId) continue;
+    const reg = kernel.topology.getRegion(id);
+    if (!reg) continue;
+    const ring = kernel.topology.getRegionOuterRingXZ(id);
+    if (!ringsOverlapXZ(outline, ring)) continue;
+    const heightOverlap =
+      !(reg.elevation.topY <= bridgeBaseY) && !(reg.elevation.baseY >= bridgeTopY);
+    if (heightOverlap) return id;
+  }
+  return null;
+}
+
 /* ───────────────────────── avaliação híbrida ───────────────────────── */
 
 export function evaluateConnection(
@@ -283,6 +356,17 @@ export function evaluateConnection(
   }
   rulesPassed.push('designer_intent');
 
+  /*1b · informação insuficiente → SEPARADAS (decisão Q-002 do proprietário):
+     desconhecer a intenção do designer NÃO é autorização. */
+  if (intent === 'unknown') {
+    reasons.push(
+      'Intenção do designer desconhecida — informação insuficiente; Q-002: estruturas mantidas separadas (desconhecer não autoriza)',
+    );
+    rulesFailed.push('intent_known');
+    return finish('keep_separate');
+  }
+  rulesPassed.push('intent_known');
+
   /*2 · proteções */
   if (regA.locked || regB.locked) {
     reasons.push('Estrutura bloqueada (locked) — sem tocar');
@@ -322,29 +406,43 @@ export function evaluateConnection(
     return finish('keep_separate');
   }
   rulesPassed.push('material_transition');
+
+  /*5b · geometria da ponte (necessária ao espaço e à execução) */
+  const outline = bridgeOutline(ringA, ringB);
+  if (!outline) {
+    reasons.push('Geometria das extremidades não permite outline de ponte');
+    rulesFailed.push('bridge_geometry');
+    return finish('keep_separate');
+  }
+
+  /*5c · espaço disponível INDEPENDENTE do DCEL: pegada + faixa de altura */
+  const bridgeBaseY = Math.max(regA.elevation.baseY, regB.elevation.baseY);
+  const bridgeTopY = Math.min(regA.elevation.topY, regB.elevation.topY);
+  const occupant = spaceOccupant(kernel, aId, bId, outline, bridgeBaseY, bridgeTopY);
+  if (occupant) {
+    reasons.push(
+      `Espaço ocupado por "${occupant}" na pegada+altura da ponte — disponibilidade não comprovada (sensor independente do DCEL)`,
+    );
+    rulesFailed.push('space_available');
+    return finish('keep_separate');
+  }
   rulesPassed.push('space_available');
 
-  /*6 · claramente válida e baixo risco → execução automática (passa pelo DCEL) */
+  /*6 · claramente válida e baixo risco → execução automática (DCEL = veto final) */
   if (gap <= AUTO_GAP_M && dh <= AUTO_DH_M) {
-    const outline = bridgeOutline(ringA, ringB);
-    if (!outline) {
-      reasons.push('Geometria das extremidades não permite outline de ponte');
-      rulesFailed.push('bridge_geometry');
-      return finish('keep_separate');
-    }
     const res = kernel.createRegion({
       ring: outline,
       material: pickBridgeMaterial(matA, matB),
       semanticFamily: 'connection',
       layer: regA.layer,
-      baseY: Math.max(regA.elevation.baseY, regB.elevation.baseY),
-      topY: Math.min(regA.elevation.topY, regB.elevation.topY),
+      baseY: bridgeBaseY,
+      topY: bridgeTopY,
       seed: kernel.seed,
     });
     if (res.ok) {
       rulesPassed.push('dcel_accepts_bridge');
       reasons.push(
-        `Todas as regras satisfeitas (gap ${metrics.gapMeters}≤${AUTO_GAP_M}, Δh ${metrics.heightDeltaMeters}≤${AUTO_DH_M}) e o DCEL aceitou a ponte`,
+        `Todas as regras satisfeitas (gap ${metrics.gapMeters}≤${AUTO_GAP_M}, Δh ${metrics.heightDeltaMeters}≤${AUTO_DH_M}, espaço livre) e o DCEL aceitou a ponte`,
       );
       return finish('auto_executed', { executedReport: res });
     }
@@ -356,12 +454,6 @@ export function evaluateConnection(
   }
 
   /*7 · plausível mas ambígua → PROPOSTA (nunca efetiva sozinha) */
-  const outline = bridgeOutline(ringA, ringB);
-  if (!outline) {
-    reasons.push('Sem geometria de proposta viável');
-    rulesFailed.push('bridge_geometry');
-    return finish('keep_separate');
-  }
   const ambiguous: string[] = [];
   if (gap > AUTO_GAP_M) ambiguous.push(`gap ${metrics.gapMeters} m acima do limiar automático`);
   if (dh > AUTO_DH_M) ambiguous.push(`Δh ${metrics.heightDeltaMeters} m acima do limiar automático`);
@@ -371,6 +463,10 @@ export function evaluateConnection(
       kind: dh > AUTO_DH_M ? 'extension' : 'bridge',
       outline,
       label: dh > AUTO_DH_M ? 'Extensão adaptativa (degrau)' : 'Ponte rasa',
+      aId,
+      bId,
+      intent,
+      worldVersion: kernel.worldVersion,
     },
   });
 }
@@ -378,28 +474,87 @@ export function evaluateConnection(
 /**
  * Confirmação EXPLÍCITA do designer — a única forma de uma proposta
  * tornar-se efetiva (Q-002: proposta nunca executa sozinha).
+ *
+ * WB20-03 (requisito B): a proposta NÃO é autorização permanente para
+ * executar geometria antiga. Na confirmação reavalia-se o estado ATUAL:
+ * decisões classificadas como `propose`, regiões ainda existentes e
+ * destravadas, geometria e métricas reavaliadas — só então o DCEL decide.
  */
 export function confirmConnectionProposal(
   kernel: WorldKernel,
   decision: ConnectionDecision,
 ): OperationReport {
-  if (!decision.proposal) {
-    return {
-      opId: 'wb20-noop',
-      intent: 'confirm_connection',
-      ok: false,
-      reason: 'NO_PROPOSAL',
-      affected: [],
-      preserved: [],
-      propagationStoppedAt: [],
-      costMs: 0,
-      explain: 'Sem proposta para confirmar.',
-    };
+  const fail = (reason: string, explain: string): OperationReport => ({
+    opId: 'wb20-noop',
+    intent: 'confirm_connection',
+    ok: false,
+    reason,
+    affected: [],
+    preserved: kernel.topology.getAllRegions().map((r) => r.id),
+    propagationStoppedAt: [],
+    costMs: 0,
+    explain,
+  });
+
+  if (!decision.proposal || decision.outcome !== 'propose') {
+    return fail(
+      'NO_PROPOSAL',
+      'Sem proposta efetivamente classificada como `propose` para confirmar.',
+    );
   }
-  return kernel.createRegion({
-    ring: decision.proposal.outline,
-    material: 'dirt',
+  const p = decision.proposal;
+  if (!kernel.topology.getRegion(p.aId) || !kernel.topology.getRegion(p.bId)) {
+    return fail(
+      'PROPOSAL_STALE',
+      `Proposta obsoleta: uma das regiões (${p.aId}/${p.bId}) já não existe — mundo alterado desde a proposta (v${p.worldVersion}→v${kernel.worldVersion}).`,
+    );
+  }
+
+  // Reavaliação do estado ATUAL (nunca confiar na geometria antiga).
+  const fresh = evaluateConnection(kernel, p.aId, p.bId, p.intent);
+  if (fresh.outcome !== 'propose' || !fresh.proposal) {
+    return fail(
+      'PROPOSAL_STALE',
+      `Reavaliação atual não sustenta a proposta (outcome=${fresh.outcome}) — ${fresh.reasons.join(' | ')}`,
+    );
+  }
+  const sameOutline =
+    fresh.proposal.outline.length === p.outline.length &&
+    fresh.proposal.outline.every(
+      (pt, i) =>
+        Math.abs(pt.x - p.outline[i].x) < 1e-9 &&
+        Math.abs(pt.z - p.outline[i].z) < 1e-9,
+    );
+  if (!sameOutline || fresh.proposal.label !== p.label) {
+    return fail(
+      'PROPOSAL_STALE',
+      `Geometria da proposta mudou (v${p.worldVersion}→v${kernel.worldVersion}) — reavaliar antes de confirmar.`,
+    );
+  }
+
+  const matA = kernel.getLogical(p.aId)?.material ?? 'grass';
+  const matB = kernel.getLogical(p.bId)?.material ?? 'stone';
+  const regA = kernel.topology.getRegion(p.aId);
+  const regB = kernel.topology.getRegion(p.bId);
+  const res = kernel.createRegion({
+    ring: fresh.proposal.outline,
+    material: pickBridgeMaterial(matA, matB),
     semanticFamily: 'connection',
+    layer: regA?.layer ?? 0,
+    baseY: Math.max(regA?.elevation.baseY ?? 0, regB?.elevation.baseY ?? 0),
+    topY: Math.min(regA?.elevation.topY ?? 1, regB?.elevation.topY ?? 1),
     seed: kernel.seed,
   });
+  if (!res.ok) {
+    return {
+      ...res,
+      intent: 'confirm_connection',
+      explain: `Confirmação recusada pelo DCEL (${res.reason ?? 'falha'}) — estruturas mantidas separadas.`,
+    };
+  }
+  return {
+    ...res,
+    intent: 'confirm_connection',
+    explain: `Proposta "${p.label}" reavaliada e confirmada${kernel.worldVersion !== p.worldVersion ? ` (mundo mudou v${p.worldVersion}→v${kernel.worldVersion}; reavaliação sustentou a geometria)` : ''}: ${res.explain}`,
+  };
 }

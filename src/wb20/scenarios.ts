@@ -265,7 +265,17 @@ function decisionEntry(step: number, dec: ConnectionDecision): LogEntry {
   return {
     step,
     label: `Avaliação de ligação A↔B → ${dec.outcome}`,
-    ok: dec.outcome !== 'keep_separate' || dec.reasons.some((r) => r.includes('DCEL') || r.includes('Distância') || r.includes('Δh') || r.includes('proibiu')),
+    ok:
+      dec.outcome !== 'keep_separate' ||
+      dec.reasons.some(
+        (r) =>
+          r.includes('DCEL') ||
+          r.includes('Distância') ||
+          r.includes('Δh') ||
+          r.includes('proibiu') ||
+          r.includes('Espaço ocupado') ||
+          r.includes('desconhecida'),
+      ),
     reason: dec.outcome.toUpperCase(),
     affected: dec.executedReport?.affected ?? [],
     stoppedAt: [],
@@ -283,7 +293,7 @@ export function scenarioLinkCompatible(): ScenarioRun {
   const b2 = k.createRegion({ ring: QUAD(5, 0, 9, 4), material: 'dirt', topY: 1 });
   entries.push(logFrom(step, 'Subir B ao mesmo nível de A (Δh=0)', b2));
 
-  const dec = evaluateConnection(k, a, b2.affected[0], 'unknown');
+  const dec = evaluateConnection(k, a, b2.affected[0], 'requested');
   entries.push(decisionEntry(entries.length + 1, dec));
 
   return finishRun(
@@ -311,7 +321,7 @@ export function scenarioLinkAmbiguous(): ScenarioRun {
     costMs: 0,
   });
   const before = k.validateTopology().regionCount;
-  const dec = evaluateConnection(k, a, b, 'unknown');
+  const dec = evaluateConnection(k, a, b, 'requested');
   entries.push(decisionEntry(entries.length + 1, dec));
   const after = k.validateTopology().regionCount;
   entries.push({
@@ -334,7 +344,7 @@ export function scenarioLinkAmbiguous(): ScenarioRun {
   );
 }
 
-/** Caso: geometricamente possível mas ESTRUTURALMENTE inválida (bloqueio no vão). */
+/** Caso: espaço físico ocupado no vão (sensor independente) — nunca executada. */
 export function scenarioLinkImpossible(): ScenarioRun {
   const { k, entries, a, b, step } = platformComposition(403);
   // B ao mesmo nível para isolar o caso estrutural
@@ -346,28 +356,81 @@ export function scenarioLinkImpossible(): ScenarioRun {
   entries.push(logFrom(entries.length + 1, 'Obstáculo pré-existente no vão (estrutura do designer)', blocker));
 
   const before = k.validateTopology().regionCount;
-  const dec = evaluateConnection(k, a, b2.affected[0], 'unknown');
+  const dec = evaluateConnection(k, a, b2.affected[0], 'requested');
   entries.push(decisionEntry(entries.length + 1, dec));
   const after = k.validateTopology().regionCount;
 
   entries.push({
     step: entries.length + 1,
-    label: 'Verificação: DCEL recusou a ponte; nada foi forçado',
+    label: 'Verificação: espaço ocupado; nada foi forçado',
     ok: dec.outcome === 'keep_separate' && before === after,
-    reason: dec.rulesFailed.includes('dcel_rejects_bridge') ? 'DCEL_REJECTED' : undefined,
+    reason: dec.rulesFailed.includes('space_available')
+      ? 'SPACE_OCCUPIED'
+      : dec.rulesFailed.includes('dcel_rejects_bridge')
+        ? 'DCEL_REJECTED'
+        : undefined,
     affected: [],
     stoppedAt: [],
-    explain: `gap=${dec.metrics.gapMeters} m (viável geometricamente) · recusa real do DCEL: ${dec.reasons.find((r) => r.includes('DCEL')) ?? '—'} · regiões ${before}→${after}`,
+    explain: `gap=${dec.metrics.gapMeters} m (viável geometricamente) · motivo real: ${dec.reasons.find((r) => r.includes('Espaço') || r.includes('DCEL')) ?? '—'} · regiões ${before}→${after}`,
     costMs: 0,
   });
 
   return finishRun(
     'link-no',
-    'Ligação estruturalmente inválida — geometricamente possível, recusada pelo DCEL',
+    'Ligação impossível — espaço ocupado no vão (sensor independente do DCEL)',
     k,
     entries,
     [dec],
     `Decisão=${dec.outcome}; o algoritmo NÃO transformou possibilidade geométrica em ligação efetiva (${before}→${after} regiões).`,
+  );
+}
+
+/**
+ * Cenário de INSPEÇÃO das três relações (WB20-03 #5): a partir de P1
+ * vê-se, no mesmo painel, aresta partilhada (P2), vértice partilhado
+ * (P3) e proximidade sem ligação (P4) — tipos DISTINTOS, com métrica.
+ */
+export function scenarioRelations(): ScenarioRun {
+  const k = new WorldKernel({ seed: 505 });
+  const entries: LogEntry[] = [];
+  let step = 1;
+
+  const p1 = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+  entries.push(logFrom(step++, 'P1 (relva) — selecionar para ver as3 relações', p1));
+  const p2 = k.createRegion({ ring: QUAD(4, 0, 8, 4), material: 'dirt' });
+  entries.push(logFrom(step++, 'P2 (terra) — encostada: aresta partilhada com P1', p2));
+  const p3 = k.createRegion({ ring: QUAD(4, 4, 8, 8), material: 'stone' });
+  entries.push(logFrom(step++, 'P3 (pedra) — toca só num vértice de P1', p3));
+  const p4 = k.createRegion({ ring: QUAD(-5.5, 0, -1.5, 4), material: 'sand' });
+  entries.push(logFrom(step++, 'P4 (areia) — perto mas DESLIGADA (proximidade)', p4));
+
+  const rel = k.relations(p1.affected[0]);
+  entries.push({
+    step: step++,
+    label: 'Sensor de relações de P1 (aresta × vértice × proximidade)',
+    ok:
+      rel.edgeShared.includes(p2.affected[0]) &&
+      rel.vertexOnly.includes(p3.affected[0]) &&
+      rel.nearbyDisconnected.some((n) => n.regionId === p4.affected[0]),
+    reason:
+      rel.edgeShared.includes(p2.affected[0]) &&
+      rel.vertexOnly.includes(p3.affected[0]) &&
+      rel.nearbyDisconnected.some((n) => n.regionId === p4.affected[0])
+        ? undefined
+        : 'RELATIONS_MISMATCH',
+    affected: [p1.affected[0]],
+    stoppedAt: [],
+    explain: `aresta=${JSON.stringify(rel.edgeShared)} · só-vértice=${JSON.stringify(rel.vertexOnly)} · proximidade=${JSON.stringify(rel.nearbyDisconnected)} — proximidade NÃO autoriza ligação.`,
+    costMs: 0,
+  });
+
+  return finishRun(
+    'relations',
+    'Três relações distintas: aresta partilhada, vértice partilhado e proximidade sem ligação',
+    k,
+    entries,
+    [],
+    `Selecione P1: aresta com P2, vértice com P3, proximidade de P4 (${(rel.nearbyDisconnected.find((n) => n.regionId === p4.affected[0])?.distanceMeters ?? -1).toFixed(2)} m) sem nenhuma ligação.`,
   );
 }
 
@@ -378,4 +441,5 @@ export const SCENARIOS: Record<string, () => ScenarioRun> = {
   'link-ok': scenarioLinkCompatible,
   'link-maybe': scenarioLinkAmbiguous,
   'link-no': scenarioLinkImpossible,
+  relations: scenarioRelations,
 };
