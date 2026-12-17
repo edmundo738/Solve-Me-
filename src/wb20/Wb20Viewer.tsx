@@ -41,6 +41,7 @@ const SCENARIO_LABELS: Record<string, string> = {
   'link-maybe': '5 · Ligação ambígua (proposta)',
   'link-no': '6 · Ligação impossível (espaço)',
   relations: '7 · Relações (3 tipos)',
+  chain: '8 · Cascata A→B→C→D',
 };
 
 function samePoint(p: Vec2XZ, q: Vec2XZ): boolean {
@@ -541,6 +542,11 @@ export function Wb20Viewer() {
                 afetadas: [{last.affected.join(', ')}] · intactas/paragem: [
                 {last.propagationStoppedAt.join(', ')}] · custo: {last.costMs.toFixed(3)} ms
               </div>
+              {last.adapted && last.adapted.length > 0 && (
+                <div style={{ color: '#ffb74d', marginTop: 4 }}>
+                  adaptações reais: {last.adapted.join(', ')}
+                </div>
+              )}
             </div>
           )}
 

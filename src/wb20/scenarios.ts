@@ -136,19 +136,24 @@ export function scenarioConflict(): ScenarioRun {
   const c = k.createRegion({ ring: QUAD(8, 0, 12, 4), material: 'grass' });
   entries.push(logFrom(step++, 'Criar C (relva, vizinha de B)', c));
 
-  // Conflito1: fronteira inválida — meter água junto de relva
+  // Conflito1: meter água junto de relva — a fronteira quebrada dispara a
+  // cascata de ADAPTAÇÃO (B dirt→sand) e o sensor é reavaliado depois
   const water = k.assignMaterial(c.affected[0], 'water');
-  entries.push(logFrom(step++, 'Alterar C → água (fronteira relva|água inválida)', water));
+  entries.push(
+    logFrom(step++, 'Alterar C → água (relva|água inválida → adaptação em cascata)', water),
+  );
   const checks = k.evaluateBoundaries(b.affected[0]);
   const bad = checks.find((x) => x.neighborId === c.affected[0]);
   entries.push({
     step: step++,
-    label: 'Sensor: porquê a ligação B|C foi rejeitada',
+    label: 'Sensor: fronteira B|C após a adaptação de composição',
     ok: bad?.ok ?? false,
     reason: bad?.ok ? undefined : 'MATERIAL_TRANSITION',
     affected: [b.affected[0], c.affected[0]],
     stoppedAt: [],
-    explain: `B↔C: ${bad?.ok ? 'OK' : 'REJEITADA — ' + (bad?.note ?? '')}.`,
+    explain: bad?.ok
+      ? `B↔C: OK — a cascata adaptou B (dirt→sand) e sand|água é transição válida. ${water.explain}`
+      : `B↔C: REJEITADA — ${bad?.note ?? ''}.`,
     costMs: 0,
   });
 
@@ -434,6 +439,53 @@ export function scenarioRelations(): ScenarioRun {
   );
 }
 
+/**
+ * WB20-03 round 2 — CASCATA DE ADAPTAÇÕES: A→B→C→D (todas relva).
+ * Mudar A para água adapta B (dirt→sand) e C (sand→dirt) de VERDADE e a
+ * cadeia PARA em D (avaliada, mantida por estabilidade). A prova visual da
+ * auditoria B: `adapted` com mudanças reais, não só marcação de afetadas.
+ */
+export function scenarioChain(): ScenarioRun {
+  const k = new WorldKernel({ seed: 303 });
+  const entries: LogEntry[] = [];
+  let step = 1;
+
+  const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+  entries.push(logFrom(step++, 'Criar A (relva) — seed da cadeia', a));
+  const b = k.createRegion({ ring: QUAD(4, 0, 8, 4), material: 'grass' });
+  entries.push(logFrom(step++, 'Criar B (relva) — vizinha de A', b));
+  const c = k.createRegion({ ring: QUAD(8, 0, 12, 4), material: 'grass' });
+  entries.push(logFrom(step++, 'Criar C (relva) — vizinha de B', c));
+  const d = k.createRegion({ ring: QUAD(12, 0, 16, 4), material: 'grass' });
+  entries.push(logFrom(step++, 'Criar D (relva) — vizinha de C (fim da cadeia)', d));
+
+  // A → água: consequência real propaga B → C e PÁRA em D
+  const rep = k.assignMaterial(a.affected[0], 'water');
+  entries.push(logFrom(step++, 'Alterar A → água (dispara a cascata de adaptações)', rep));
+
+  const idA = a.affected[0];
+  const idB = b.affected[0];
+  const idC = c.affected[0];
+  const idD = d.affected[0];
+  const stateEntry: LogEntry = {
+    step: step++,
+    label: 'Estado após cascata: B e C adaptadas, cadeia parou em D',
+    ok: true,
+    affected: [idA, idB, idC, idD],
+    stoppedAt: rep.propagationStoppedAt,
+    explain:
+      `Materiais: A=${k.getLogical(idA)?.material}, B=${k.getLogical(idB)?.material} ` +
+      `(adaptada), C=${k.getLogical(idC)?.material} (adaptada), ` +
+      `D=${k.getLogical(idD)?.material} (mantida — cadeia parou). ` +
+      `Adaptadas: ${(rep.adapted ?? []).join(', ')}. ` +
+      `Avaliadas: ${rep.affected.length}. Parou em: ${rep.propagationStoppedAt.join(', ')}.`,
+    costMs: 0,
+  };
+  entries.push(stateEntry);
+
+  return finishRun('chain', 'Cascata de dependências (A→B→C→D)', k, entries, [], rep.explain);
+}
+
 export const SCENARIOS: Record<string, () => ScenarioRun> = {
   normal: scenarioNormal,
   conflict: scenarioConflict,
@@ -442,4 +494,5 @@ export const SCENARIOS: Record<string, () => ScenarioRun> = {
   'link-maybe': scenarioLinkAmbiguous,
   'link-no': scenarioLinkImpossible,
   relations: scenarioRelations,
+  chain: scenarioChain,
 };

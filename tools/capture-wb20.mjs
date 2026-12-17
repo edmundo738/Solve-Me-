@@ -30,6 +30,7 @@ const scenarios = [
   ['link-maybe', 'wb20-05-link-ambiguous'],
   ['link-no', 'wb20-06-link-impossible'],
   ['relations', 'wb20-07-relations-types'],
+  ['chain', 'wb20-09-material-chain'],
 ];
 
 for (const [id, file] of scenarios) {

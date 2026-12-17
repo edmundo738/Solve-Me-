@@ -166,7 +166,7 @@ describe('D3 · Relações espaciais: aresta × vértice × proximidade são dis
 /* ───────────────────────── D4 · composição com materiais ───────────────────────── */
 
 describe('D4 · Composição com materiais e regras de fronteira', () => {
-  it('cadeia relva→terra→pedra é coerente; trocar para água viola a fronteira e o sensor explica', () => {
+  it('trocar pedra→água dispara adaptação local em B (dirt→sand) e o sensor explica violações reais', () => {
     const k = new WorldKernel();
     const a = k.createRegion({ ring: QUAD_A, material: 'grass' });
     const b = k.createRegion({ ring: QUAD_B, material: 'dirt' });
@@ -176,11 +176,31 @@ describe('D4 · Composição com materiais e regras de fronteira', () => {
     // fronteiras iniciais coerentes
     expect(k.evaluateBoundaries(a.affected[0]).every((x) => x.ok)).toBe(true);
 
-    // trocar pedra → água: fronteira terra|água não é transição natural
+    // trocar pedra → água: a fronteira terra|água fica inválida e a cascata
+    // ADAPTA B (dirt→sand) — mudança real, não só marcação (WB20-03)
     const rep = k.assignMaterial(e.affected[0], 'water');
     expect(rep.ok).toBe(true);
-    const checks = k.evaluateBoundaries(b.affected[0]);
-    const bad = checks.find((x) => x.neighborId === e.affected[0]);
+    expect(rep.adapted).toContain(b.affected[0]);
+    expect(k.getLogical(b.affected[0])?.material).toBe('sand');
+    // fronteira reparada: sand|water é transição natural
+    expect(k.evaluateBoundaries(b.affected[0]).every((x) => x.ok)).toBe(true);
+    // A foi avaliada mas manteve-se (empate estável) — sem cascata infinita
+    expect(k.getLogical(a.affected[0])?.material).toBe('grass');
+
+    // o sensor continua a explicar violações REAIS: par criado diretamente
+    // (criação de região não dispara cascata) mantém relva|água ilegal
+    const rect = (x0: number, z0: number, x1: number, z1: number): Vec2XZ[] => [
+      { x: x0, z: z0 },
+      { x: x1, z: z0 },
+      { x: x1, z: z1 },
+      { x: x0, z: z1 },
+    ];
+    const f = k.createRegion({ ring: rect(0, 10, 4, 14), material: 'grass' });
+    const g = k.createRegion({ ring: rect(4, 10, 8, 14), material: 'water' });
+    expect(f.ok && g.ok).toBe(true);
+    const bad = k
+      .evaluateBoundaries(f.affected[0])
+      .find((x) => x.neighborId === g.affected[0]);
     expect(bad?.ok).toBe(false);
     expect(bad?.note).toContain('water');
     expect(k.validate().valid).toBe(true);

@@ -166,3 +166,107 @@ describe('WB20-03.3 · Contexto de vazio não contorna a compatibilidade de mate
     expect(sum).toBeCloseTo(1, 9);
   });
 });
+
+/* ───────────4 · Auditoria round 2: void protegido REAL + cadeia com adaptações ─────────── */
+
+describe('WB20-03.4 · Auditoria round 2 — void protegido e cadeia com adaptações reais', () => {
+  it('ADVERSARIAL · void protegido: preenchimento nunca vence — keep_open ganha mesmo sem voidContext', () => {
+    const k = new WorldKernel();
+    // região COM protectedVoid: true — a proteção tem de estar no ESTADO,
+    // não apenas no contexto da chamada (auditoria B)
+    const r = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      material: 'grass',
+      protectedVoid: true,
+    });
+    expect(r.ok).toBe(true);
+
+    // chamada normal (SEM voidContext): ainda assim keep_open é a melhor
+    const fill = k.proposeFill(r.affected[0]);
+    const fillGrass = fill.alternatives.find((a) => a.id === 'fill_grass');
+    expect(fillGrass?.violatedRules).toContain('protected_void_stays_open');
+    expect(fill.alternatives[0].id).toBe('keep_open');
+    expect(fill.coherent).toBe(true);
+    expect(fill.explain).toContain('Manter aberto');
+
+    // ADVERSARIAL: tentativa de forçar candidatos só de preenchimento
+    // (sem keep_open) — nenhum preenchimento pode ser coerente num void protegido
+    const forced = k.proposeFill(r.affected[0], {
+      input: {
+        candidates: [
+          { id: 'fill_grass', label: 'Preencher de relva', material: 'grass' },
+          { id: 'fill_stone', label: 'Preencher de pedra', material: 'stone' },
+        ],
+      },
+    });
+    expect(forced.coherent).toBe(false);
+    expect(forced.reason).toBe('NO_COHERENT_ALTERNATIVE');
+    expect(forced.explain).toContain('CONFLITO');
+    // nada foi modificado: o void continua void
+    expect(k.evaluateBoundaries(r.affected[0]).every((x) => x.ok)).toBe(true);
+  });
+
+  it('ADVERSARIAL · cadeia de dependências: A→B→C adapta materiais de verdade e para em D', () => {
+    const build = () => {
+      const k = new WorldKernel({ seed: 7 });
+      const a = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+      const b = k.createRegion({ ring: QUAD(4, 0, 8, 4), material: 'grass' });
+      const c = k.createRegion({ ring: QUAD(8, 0, 12, 4), material: 'grass' });
+      const d = k.createRegion({ ring: QUAD(12, 0, 16, 4), material: 'grass' });
+      expect(a.ok && b.ok && c.ok && d.ok).toBe(true);
+      // cadeia por aresta: A|B|C|D
+      return {
+        k,
+        ids: [a.affected[0], b.affected[0], c.affected[0], d.affected[0]] as const,
+      };
+    };
+
+    const { k, ids } = build();
+    const [idA, idB, idC, idD] = ids;
+    const rep = k.assignMaterial(idA, 'water');
+    expect(rep.ok).toBe(true);
+
+    // ADAPTAÇÕES REAIS — não é marcação: B e C mudaram de composição
+    expect([...(rep.adapted ?? [])].sort()).toEqual([idB, idC].sort());
+    expect(k.getLogical(idB)?.material).toBe('sand'); // vizinhança com água
+    expect(k.getLogical(idC)?.material).toBe('dirt'); // vizinhança com sand
+    // a cadeia PÁROU em D: avaliada, mantida (estabilidade de empate)
+    expect(rep.affected).toContain(idD);
+    expect(rep.propagationStoppedAt).toContain(idD);
+    expect(k.getLogical(idD)?.material).toBe('grass');
+    // o seed é edição explícita e mantém-se
+    expect(k.getLogical(idA)?.material).toBe('water');
+    expect(k.validate().valid).toBe(true);
+    expect(k.validateSemantics().valid).toBe(true);
+    expect(rep.explain).toContain('parou');
+
+    // determinismo: mesmo estado inicial + mesma operação → mesmas adaptações
+    const second = build();
+    const rep2 = second.k.assignMaterial(idA, 'water');
+    expect([...(rep2.adapted ?? [])].sort()).toEqual([...(rep.adapted ?? [])].sort());
+    expect(second.k.getLogical(idB)?.material).toBe('sand');
+    expect(second.k.getLogical(idC)?.material).toBe('dirt');
+    expect(second.k.getLogical(idD)?.material).toBe('grass');
+  });
+
+  it('ADVERSARIAL · observação4a: região criada direto no DCEL sem material lógico é detetada', () => {
+    const k = new WorldKernel();
+    const ok = k.createRegion({ ring: QUAD(0, 0, 4, 4), material: 'grass' });
+    expect(ok.ok).toBe(true);
+    // bypass deliberado do kernel — direto no backend público
+    const direct = k.topology.createRegion({
+      layer: 0,
+      elevation: { baseY: 0, topY: 1 },
+      semanticFamily: 'stone',
+      outerRing: QUAD(6, 0, 10, 4),
+      origin: 'manual',
+      seed: 1,
+    });
+    expect(direct.ok).toBe(true);
+    const sem = k.validateSemantics();
+    expect(sem.valid).toBe(false);
+    expect(sem.problems.join(' ')).toContain('sem material lógico');
+    // separação explícita: a topologia pode estar válida com o problema presente
+    expect(k.validateTopology().valid).toBe(true);
+  });
+});
