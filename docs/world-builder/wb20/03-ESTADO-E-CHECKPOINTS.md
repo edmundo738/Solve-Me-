@@ -426,3 +426,33 @@ As3 lacunas fechadas com testes R3.11–R3.16; ciclo proposal-only completo (pro
 
 ###H. Estado final Round 3.2
 Reutilização de propostas bloqueada e provada; plano coerente com a ocupação atual; contrato de colisão imposto pelo tipo; semântica vertical e critério de furos documentados. **Round 4 (malha), editor, WFC e slots continuam NÃO iniciados** — aguardam a revisão desta entrega.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 3.2.1 — Imutabilidade profunda de FillProposal
+
+**Data:** 2026-12-12 · **Base:** auditoria do dono sobre `3bf4b19` (Round 3.2 aprovada em4 pontos; pendente só esta micro-correção antes de fechar a fase).
+
+###1. A brecha (encontrada na revisão)
+`Object.freeze({ ...a })` congelava apenas o objeto exterior de `Alternative` — os **três arrays internos** (`hardViolations`, `satisfiedRules`, `violatedRules`) ficavam partilhados com o objeto devolvido e **mutáveis**: `proposal.alternatives[0].hardViolations.push(...)` alterava o snapshot. Não dava para reutilizar a proposta (a confirmação usa os candidatos congelados), mas quebrava o contrato de imutabilidade recém-estabelecido.
+
+###2. A correção
+- **`freezeAlternativeDeep(a)`** (WorldKernel): cópia independente do objeto + dos **três arrays copiados e congelados** — nada partilhado com o resultado vivo.
+- O array exterior de `proposal.alternatives` continua congelado; **a decisão apresentada ao designer É o mesmo snapshot** — `proposeFill` devolve `alternatives: frozenAlternatives` (e o relatório `propose_fill` também), em vez do resultado vivo.
+- **Tipos reforçados**: `Alternative.hardViolations/satisfiedRules/violatedRules` → `readonly string[]`; `CoAuthorResult.alternatives`, `OperationReport.alternatives` e parâmetro de `selectAlternative` → `readonly Alternative[]` — a estrutura agora IMPIDE a mutação a nível de tipo (nenhum consumidor mutava; único push era o interno do scoring, em arrays locais antes do freeze).
+- **Comportamento da confirmação e transacionalidade: NÃO alterado.**
+
+###3. Prova — R3.20
+- Proposta criada → alternativa `fill_sand`: objeto exterior +3 arrays + array exterior **todos** `Object.isFrozen === true`; alternativa devolvida é a **mesma referência** (`toBe`) do snapshot.
+- Tentativas de adulteração (`push('FORJADO')`, `splice`, `length = 0`) → arrays e decisão **idênticos** ao antes (comparação por cópia), proposta continua presente.
+- Confirmação seguinte funciona: `fill_sand` → `ok`, material `sand`, `validate()` OK.
+
+###4. Gates Round 3.2.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **73/73** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test25)
+- `npm run test` → **238/239, 21 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **1.15 s, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+
+###5. Estado final Round 3.2.1
+Imutabilidade profunda provada e imposta por tipo; Round 3.2 fecha com os4 pontos aprovados + esta micro-correção. **Round 4 (malha) continua NÃO autorizada** — aguarda decisão do dono após esta entrega. Objetivo da próxima fase (registrado pelo dono): plataforma com **volume, contorno, espessura, identidade visual e geometria que pertença ao mundo**, sem destruir a lógica espacial construída.
