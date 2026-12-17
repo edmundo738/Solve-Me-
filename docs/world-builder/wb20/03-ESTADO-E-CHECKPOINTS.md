@@ -218,3 +218,69 @@ Aguardar direção do proprietário: integração com editor (passo5 Q-001) ou m
 
 ###4. Estado final
 As2 falhas principais estão corrigidas e provadas por testes que tentam enganar o sistema;4a corrigido;4b documentado; contagens corrigidas; gates re-executados e mostrados. **Editor e malha3D continuam NÃO avançados** (aguardam nova direção do proprietário).
+---
+
+## CHECKPOINT WB20-04 · Investigação externa e evolução da proposta de slots
+
+**Data:** 17 de dezembro de 2026  
+**Branch:** `arena/fb6ce274-solve-me`  
+**Head observado antes desta atualização documental:** `13dbc27c119976d27717edf2200be311b4c316f5`  
+**Tipo:** documentação/investigação; sem alteração de código de jogo.
+
+### 1. O que foi lido e validado
+
+Foram relidos no GitHub os documentos de visão, arquitetura, decisões, estado/checkpoints, estudo Townscaper, estudo de probabilidade/entropia, briefing do gerador e diagnóstico de arquitetura. A investigação externa combinou leitura de README, licenças disponíveis, tree e código-fonte de funções centrais quando acessíveis.
+
+Referências principais acrescentadas:
+- TownBuilder e MesoGen: malha/slots, interfaces, deformação e composição.
+- DeBroglie: `GraphTopology`, `GraphAdjacentModel`, `MeshTopologyBuilder`, `ConnectedConstraint`, pesos, seletores e backtracking.
+- MarkovJunior, MarkovJuniorWeb e MarkovJunior-unity-lib: reescrita, inferência e portabilidade.
+- ShapeML, Shape Grammar Language e shape-grammar-city: expansão hierárquica de formas e estruturas.
+- Three-WFC, fast-wfc e addons Godot: comparações de solver e sockets.
+- WebGPU wave equation e mc-dc: compute/extração de superfície, sem os confundir com WFC.
+
+As fontes, licenças e limitações conhecidas estão em `04-TOWNSCAPER-ALGORITMOS-ESTUDO.md` §10. A síntese de funções e a hierarquia de restrições estão em `09-PROBABILITY-ENTROPY-COAUTHOR-STUDY.md` §8.
+
+### 2. Estado arquitetural após a investigação
+
+| Elemento | Estado atual |
+|---|---|
+| DCEL como fonte de verdade espacial | Mantido |
+| Separation / adaptive-terrain / composition / co-author existentes | Mantidos; esta atualização não altera código |
+| Generation Slot Layer | Proposta documentada; **não implementada** |
+| Port / Interface Catalog | Proposta documentada; **não implementado** |
+| WFC/CSP sobre grafo irregular ligado ao WorldKernel | Investigação externa; **não implementado** |
+| MarkovJunior / Shape Grammars | Referências complementares; **não integradas** |
+| WebGPU/compute shader para campos e simulações | Linha de investigação; **não integrada** |
+| Godot como engine do jogo | Não decidido; foi pedido um âmbito de investigação independente da engine |
+| Slot multi-região | **Q-003 em aberto** |
+
+### 3. Limitações e avisos que têm de acompanhar a pesquisa
+
+- DeBroglie é a referência prioritária para WFC em grafo e constraints não locais, mas o `MeshTopologyBuilder` público observado está limitado a Cartesian2D/quatro direções. Não presumir um adaptador direto para todas as faces/portas de valência variável.
+- Mazzel está confirmado na Godot Asset Library (MIT/Godot 4.2), mas o repositório-fonte original não foi validado nesta ronda.
+- O plugin de lepungo/MarkusMannil é Godot 3.5; não o descrever como plugin Godot 4.
+- `three-wfc` anuncia 2D/2.5D/3D, mas a API pública examinada nesta ronda expõe WFC2D retangular.
+- ShapeML é GPL-3.0; shape-grammar-city não apresenta LICENSE; MarkovJuniorWeb declara MIT no package mas não tem LICENSE encontrado na raiz analisada; mc-dc não apresenta licença verificável e tem referência CC0 malformada. Estes casos são estudo apenas até revisão de licença.
+- Uma descrição de README/Asset Library não equivale a validação de build, runtime, qualidade ou performance.
+
+### 4. Alterações documentais realizadas
+
+Apenas documentação existente foi atualizada:
+- `docs/world-builder/04-TOWNSCAPER-ALGORITMOS-ESTUDO.md` — commit `5b7204242017e4e83b3a3be3cc8c8e5127c9575f`
+- `docs/world-builder/09-PROBABILITY-ENTROPY-COAUTHOR-STUDY.md` — commit `7870395a688c79e006d87640d49c200f2da23ee3`
+- `docs/world-builder/wb20/00-VISAO-E-PRINCIPIOS.md` — commit `d2af9562e2c890ba414470bc1c723e5231e7c1e4`
+- `docs/world-builder/wb20/01-ARQUITETURA.md` — commit `785858c1cf86430b98c689cb49bacbbe0b30469b`
+- `docs/world-builder/wb20/02-DECISOES-PERGUNTAS.md` — commit `ccbba75c09df0f54b86ba3209e760965af63a936`
+- `docs/world-builder/11-PROJETO-GERADOR-MAPA-2.0.md` — commit `1c032fa252c205f89361d8f571ffe8950ed101b5`
+
+### 5. Gates e honestidade
+
+- Nenhum ficheiro de implementação, teste, asset ou configuração do jogo foi alterado nesta ronda.
+- Não foram executados testes, TypeScript, build, preview, screenshot ou benchmark do Solve-Me nesta ronda documental.
+- Os projetos externos foram inspecionados estaticamente; não foram compilados nem executados.
+- Não se afirma adoção, compatibilidade de runtime, melhoria de performance ou conclusão da Generation Slot Layer.
+
+### 6. Próxima ação
+
+Aguardar a resposta do proprietário à Q-003 e novo material de investigação. Só depois, converter a proposta de slots/portas em contratos executáveis e um protótipo isolado de solver sobre grafo, com evidência e critérios de integração. Não iniciar uma migração geral nem importar bibliotecas externas automaticamente.
