@@ -22,6 +22,7 @@ import type { TopologyValidationReport } from '../level-builder/topology/HalfEdg
 import {
   proposeAlternatives as coAuthorPropose,
   DEFAULT_RULES,
+  transitionAllowed,
   type CoAuthorInput,
   type CoAuthorResult,
 } from './coAuthor';
@@ -31,15 +32,98 @@ import { planPlatform, strataForMaterial } from './platformPlan';
 const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
 import type {
   CollisionShape,
+  EntropyReport,
   LogicalOccupancy,
   MaterialId,
   OperationReport,
   PlatformPlan,
+  RegionAuthority,
+  RegionOccupancy,
   RegionRelations,
   RegionSpec,
   Selection,
   VisualGeometry,
 } from './contracts';
+
+/** Entropia vazia para respostas NOT_FOUND (grandezas presentes, tudo a zero). */
+const EMPTY_ENTROPY: EntropyReport = {
+  shannonUncertainty: 0,
+  structuralCoherence: 0,
+  repetitionRisk: 0,
+  candidateDiversity: 0,
+  note: 'shannonUncertainty, structuralCoherence, repetitionRisk e candidateDiversity são grandezas distintas — não fundir',
+};
+
+type ResolvedOccupancy =
+  | { ok: true; occupancy: RegionOccupancy; protectedVoid: boolean }
+  | { ok: false; explain: string };
+
+/**
+ * Round 3 — resolve a ocupação do spec ANTES de criar: sólido com
+ * material; vazio com política de preenchimento; ambições (material +
+ * vazio, ou vazio protegido com material) são erros de spec — nunca
+ * resultam num material fictício.
+ */
+function resolveOccupancy(spec: RegionSpec): ResolvedOccupancy {
+  if (spec.occupancy) {
+    if (spec.occupancy.kind === 'void') {
+      if (spec.material) {
+        return {
+          ok: false,
+          explain: `ocupação void não pode declarar material "${spec.material}" — vazio sem superfície sólida`,
+        };
+      }
+      if (spec.protectedVoid === true && spec.occupancy.fillPolicy !== 'forbidden') {
+        return {
+          ok: false,
+          explain: 'protectedVoid:true exige fillPolicy=forbidden (incoerente)',
+        };
+      }
+      return {
+        ok: true,
+        occupancy: spec.occupancy,
+        protectedVoid: spec.protectedVoid ?? spec.occupancy.fillPolicy === 'forbidden',
+      };
+    }
+    // sólido explícito
+    if (spec.material && spec.material !== spec.occupancy.material) {
+      return {
+        ok: false,
+        explain: `material "${spec.material}" conflita com occupancy.material "${spec.occupancy.material}"`,
+      };
+    }
+    if (spec.protectedVoid === true) {
+      return { ok: false, explain: 'região sólida não pode ser protectedVoid' };
+    }
+    return {
+      ok: true,
+      occupancy: { kind: 'solid', material: spec.occupancy.material },
+      protectedVoid: false,
+    };
+  }
+  // sem occupancy explícito (forma legada)
+  if (spec.protectedVoid && spec.material) {
+    return {
+      ok: false,
+      explain: `protectedVoid:true não pode carregar material "${spec.material}" — declare occupancy {kind:'void'} sem material`,
+    };
+  }
+  if (spec.protectedVoid) {
+    return {
+      ok: true,
+      occupancy: { kind: 'void', intent: 'intentional', fillPolicy: 'forbidden' },
+      protectedVoid: true,
+    };
+  }
+  if (spec.material) {
+    return {
+      ok: true,
+      occupancy: { kind: 'solid', material: spec.material },
+      protectedVoid: false,
+    };
+  }
+  return { ok: false, explain: 'spec sem material nem occupancy — região sem ocupação definida' };
+}
 
 export interface WorldKernelOptions {
   seed?: number;
@@ -60,9 +144,21 @@ export class WorldKernel {
   readonly topology: HalfEdgeTopology;
   readonly seed: number;
 
-  private readonly materials = new Map<RegionId, MaterialId>();
-  private readonly visuals = new Map<RegionId, VisualGeometry>();
-  private readonly collisions = new Map<RegionId, CollisionShape>();
+  /**
+   * Fonte de verdade da ocupação (Round 3): sólido com material OU vazio
+   * com política de preenchimento — nunca material fictício em vazios.
+   */
+  private readonly occupancies = new Map<RegionId, RegionOccupancy>();
+  /** Autoridade por região (quem decidiu / o que o sistema pode mudar). */
+  private readonly authorities = new Map<RegionId, RegionAuthority>();
+  /**
+   * Superfícies INTERNAS públicas (mesmo precedente de `topology`): um
+   * adulterador que mexa aqui é detetado por `validateOccupancy()` —
+   * os getters oficiais (`getVisual`/`getCollision`) devolvem cópias e
+   * nunca permitem modificação silenciosa do estado.
+   */
+  readonly visuals = new Map<RegionId, VisualGeometry>();
+  readonly collisions = new Map<RegionId, CollisionShape>();
   private seq = 0;
   private lastReport?: OperationReport;
   /** Contador de mutações (diagnóstico de propostas Q-002: "o mundo mudou?"). */
@@ -144,20 +240,40 @@ export class WorldKernel {
 
   createRegion(spec: RegionSpec): OperationReport {
     const t0 = performance.now();
+    const versionBefore = this.version;
     const beforeIds = this.topology.getAllRegions().map((r) => r.id);
     const stateBefore = this.stateSignature();
     const baseY = spec.baseY ?? 0;
     const topY = spec.topY ?? baseY + 1;
 
+    // Round 3: ocupação formal ANTES de tocar no DCEL — um spec ambíguo
+    // (material + vazio, ou nada) é rejeitado, nunca "resolvido" com um
+    // material fictício.
+    const resolved = resolveOccupancy(spec);
+    if (!resolved.ok) {
+      return this.finish({
+        intent: 'create_region',
+        ok: false,
+        reason: 'SPEC_INVALID',
+        affected: [],
+        preserved: beforeIds,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain: `Criação rejeitada (SPEC_INVALID): ${resolved.explain} — estado anterior preservado.`,
+      });
+    }
+    const { occupancy, protectedVoid } = resolved;
+    const solidMaterial = occupancy.kind === 'solid' ? occupancy.material : undefined;
+
     const input: CreateRegionInput = {
       layer: spec.layer ?? 0,
       elevation: { baseY, topY },
-      semanticFamily: spec.semanticFamily ?? spec.material,
+      semanticFamily: spec.semanticFamily ?? solidMaterial ?? 'void',
       outerRing: spec.ring,
       holes: spec.holes,
       locked: spec.locked ?? false,
       origin: 'manual',
-      protectedVoid: spec.protectedVoid ?? false,
+      protectedVoid,
       seed: spec.seed ?? this.seed,
     };
 
@@ -178,7 +294,12 @@ export class WorldKernel {
     }
 
     const region = res.value;
-    this.materials.set(region.id, spec.material);
+    this.occupancies.set(region.id, occupancy);
+    this.authorities.set(region.id, {
+      locked: spec.locked ?? false,
+      autoAdapt: true,
+      owner: 'designer',
+    });
 
     // Dependências INDIRETAS: vértices da nova região pousados no interior
     // de arestas existentes dividem essas arestas com os donos, e toda a
@@ -189,21 +310,39 @@ export class WorldKernel {
     const frontier = this.frontierFrom(affected);
     this.version++;
 
-    const plan = planPlatform(this.topology, region.id, { material: spec.material });
-    const visual: VisualGeometry = {
-      regionId: region.id,
-      overhangMeters: 'overhangMeters' in plan ? plan.overhangMeters : 0.35,
-      strata: 'strata' in plan ? plan.strata : [],
-      silhouetteSeed: 'silhouetteSeed' in plan ? plan.silhouetteSeed : 0,
-    };
-    this.visuals.set(region.id, visual);
-    this.collisions.set(region.id, {
-      regionId: region.id,
-      walkableTop: spec.material !== 'water',
-      baseY,
-      topY,
-      clearanceMeters: 1.5,
-    });
+    if (occupancy.kind === 'solid') {
+      const plan = planPlatform(this.topology, region.id, { material: occupancy.material });
+      const visual: VisualGeometry = {
+        regionId: region.id,
+        overhangMeters: 'overhangMeters' in plan ? plan.overhangMeters : 0.35,
+        strata: 'strata' in plan ? plan.strata : [],
+        silhouetteSeed: 'silhouetteSeed' in plan ? plan.silhouetteSeed : 0,
+      };
+      this.visuals.set(region.id, visual);
+      this.collisions.set(region.id, {
+        regionId: region.id,
+        walkableTop: occupancy.material !== 'water',
+        baseY,
+        topY,
+        clearanceMeters: 1.5,
+      });
+    } else {
+      // Vazio: área reconhecida, sem superfície sólida — estratos coerentes
+      // com a ausência de ocupação (nada de material fictício).
+      this.visuals.set(region.id, {
+        regionId: region.id,
+        overhangMeters: 0,
+        strata: [],
+        silhouetteSeed: (region.id.length * 2654435761) >>> 0,
+      });
+      this.collisions.set(region.id, {
+        regionId: region.id,
+        walkableTop: false,
+        baseY,
+        topY,
+        clearanceMeters: 1.5,
+      });
+    }
 
     const preservedCount = beforeIds.filter((id) => !affected.includes(id)).length;
     const indirect =
@@ -212,14 +351,27 @@ export class WorldKernel {
         : changed.all.length > 0
           ? `; dependência indireta: ${changed.all.join(', ')} passaram a fazer fronteira`
           : '';
+    // Sensor de coerência (Round 3, linha de auditoria6): criar pode até
+    // ser topologicamente aceite, mas uma fronteira incoerente NÃO passa
+    // despercebida — o mundo não é declarado válido.
+    const badPairs = this.invalidBoundaryPairs().filter(
+      (p) => p.a === region.id || p.b === region.id,
+    );
+    const warn =
+      badPairs.length > 0
+        ? `; ATENÇÃO: fronteira(s) incoerente(s) ${badPairs.map((p) => `${p.ma}|${p.mb}`).join(', ')} — mundo INVÁLIDO até correção`
+        : '';
+    const occupancyDesc =
+      occupancy.kind === 'solid' ? occupancy.material : `vazio (${occupancy.intent}/${occupancy.fillPolicy})`;
     return this.finish({
       intent: 'create_region',
       ok: true,
       affected,
       preserved: beforeIds.filter((id) => !affected.includes(id)),
       propagationStoppedAt: frontier,
+      provenance: { before: versionBefore, after: this.version },
       costMs,
-      explain: `Região "${region.id}" criada (${spec.material}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0})${indirect}; ${preservedCount} regiões existentes preservadas${frontier.length > 0 ? `; fronteira de paragem: ${frontier.join(', ')}` : ''}.`,
+      explain: `Região "${region.id}" criada (${occupancyDesc}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0})${indirect}; ${preservedCount} regiões existentes preservadas${frontier.length > 0 ? `; fronteira de paragem: ${frontier.join(', ')}` : ''}${warn}.`,
     });
   }
 
@@ -228,6 +380,7 @@ export class WorldKernel {
     options: { intentional?: boolean } = {},
   ): OperationReport {
     const t0 = performance.now();
+    const versionBefore = this.version;
     const allBefore = this.topology.getAllRegions().map((r) => r.id);
     const stateBefore = this.stateSignature();
     if (!this.topology.getRegion(regionId)) {
@@ -240,6 +393,21 @@ export class WorldKernel {
         propagationStoppedAt: [],
         costMs: performance.now() - t0,
         explain: `Região "${regionId}" não encontrada — nada foi alterado.`,
+      });
+    }
+    // Round 3 (autoridade): apagar um vazio protegido = destruir a decisão
+    // do designer — recusado no kernel, não só no backend.
+    const occ = this.occupancies.get(regionId);
+    if (occ && occ.kind === 'void' && occ.fillPolicy === 'forbidden') {
+      return this.finish({
+        intent: 'remove_region',
+        ok: false,
+        reason: 'VOID_PROTECTED',
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain: `Remoção rejeitada: "${regionId}" é um vazio protegido (fillPolicy=forbidden) — apagar seria destruir a intenção do designer. Nada foi alterado.`,
       });
     }
     const res = this.topology.removeRegion(regionId); // respectLocks por defeito
@@ -257,7 +425,8 @@ export class WorldKernel {
       });
     }
 
-    this.materials.delete(regionId);
+    this.occupancies.delete(regionId);
+    this.authorities.delete(regionId);
     this.visuals.delete(regionId);
     this.collisions.delete(regionId);
     this.version++;
@@ -278,6 +447,7 @@ export class WorldKernel {
       affected,
       preserved,
       propagationStoppedAt: frontier,
+      provenance: { before: versionBefore, after: this.version },
       costMs,
       explain: `Remoção ${options.intentional === false ? '' : 'intencional '}de "${regionId}": ${changedRemaining.length} vizinho(s) com estado fronteiriço alterado por dependência indireta; ${frontier.length} fronteira(s) avaliadas e inalteradas; nada é reconstruído — o vazio fica NÃO preenchido (auto-fill proibido).`,
     });
@@ -285,37 +455,87 @@ export class WorldKernel {
 
   /* ─────────────────── Materiais / adaptação localizada ─────────────────── */
 
+  /**
+   * Round 3 — operação TRANSACIONAL: verificar autoridade → estado
+   * provisório → cascata → restrições obrigatórias (fronteiras) → ou
+   * confirma ATÔMICA ou NADA muda. Sem estado parcial, nunca.
+   */
   assignMaterial(regionId: RegionId, material: MaterialId): OperationReport {
     const t0 = performance.now();
+    const versionBefore = this.version;
     const allBefore = this.topology.getAllRegions().map((r) => r.id);
-    if (!this.topology.getRegion(regionId)) {
-      return this.finish({
+    const fail = (reason: string, explain: string): OperationReport =>
+      this.finish({
         intent: 'assign_material',
         ok: false,
-        reason: 'NOT_FOUND',
+        reason,
         affected: [],
         preserved: allBefore,
         propagationStoppedAt: [],
         costMs: performance.now() - t0,
-        explain: `Região "${regionId}" não encontrada — nada foi alterado.`,
+        explain,
+      });
+
+    const region = this.topology.getRegion(regionId);
+    const occupancy = this.occupancies.get(regionId);
+    if (!region || !occupancy) {
+      return fail('NOT_FOUND', `Região "${regionId}" não encontrada — nada foi alterado.`);
+    }
+
+    /* 1 · AUTORIDADE — a alteração direta do próprio alvo tem de passar
+       pelas mesmas regras que a cascata respeita nos vizinhos. */
+    if (region.locked) {
+      return fail(
+        'REGION_LOCKED',
+        `Recusado: "${regionId}" está locked — decisão do designer intocável. Estado preservado, nada foi alterado.`,
+      );
+    }
+    if (occupancy.kind === 'void') {
+      if (occupancy.fillPolicy === 'forbidden') {
+        return fail(
+          'VOID_PROTECTED',
+          `Recusado: "${regionId}" é um vazio protegido (fillPolicy=forbidden) — preenchimento direto não é automático. Use proposeFill para uma proposta. Nada foi alterado.`,
+        );
+      }
+      if (occupancy.fillPolicy === 'proposal-only') {
+        return fail(
+          'VOID_PROPOSAL_ONLY',
+          `Recusado: "${regionId}" é um vazio com fillPolicy=proposal-only — só via proposta (proposeFill). Nada foi alterado.`,
+        );
+      }
+      // fillPolicy 'allowed' → o preenchimento direto é legítimo (prossegue)
+    }
+
+    /* 2 · NO-OP — atribuir o material que já existe não pode acender a
+       cascata nem sequer bumpar a versão. */
+    if (occupancy.kind === 'solid' && occupancy.material === material) {
+      return this.finish({
+        intent: 'assign_material',
+        ok: true,
+        reason: 'NO_OP',
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        adapted: [],
+        costMs: performance.now() - t0,
+        explain: `"${regionId}" já é ${material} — operação sem efeito; nenhuma cascata, nenhuma região tocada.`,
       });
     }
 
-    this.materials.set(regionId, material);
-    this.version++;
-    this.syncStrata(regionId, material);
+    /* 3 · ESTADO PROVISÓRIO — a cascata corre num mapa NÃO comprometido. */
+    const next = new Map(this.occupancies);
+    next.set(regionId, { kind: 'solid', material });
+    const viewMat = (id: RegionId): MaterialId | undefined => {
+      const o = next.get(id);
+      return o && o.kind === 'solid' ? o.material : undefined;
+    };
 
-    /* Cascata de ADAPTAÇÕES por dependências indiretas (WB20-03 —
-       auditoria B): a mudança real do seed altera fronteiras; cada região
-       atingida é REAVALIADA pela co-autoria e EFETIVAMENTE adaptada quando
-       a composição ótima difere do estado atual; a cadeia para onde a
-       consequência deixa de mudar estado (ou encontra região bloqueada).
-       O seed nunca é re-adaptado (edição explícita do designer é final). */
     const affected = new Set<RegionId>([regionId]);
     const changed = new Set<RegionId>([regionId]);
     const adapted: RegionId[] = [];
     const stopped = new Set<RegionId>();
     const conflictNotes: string[] = [];
+    const blockedNotes: string[] = [];
     const queue: RegionId[] = [regionId];
 
     while (queue.length > 0) {
@@ -324,32 +544,37 @@ export class WorldKernel {
       for (const n of this.topology.findEdgeNeighbors(cur)) {
         if (affected.has(n)) continue;
         if (!curChanged) {
-          // `cur` foi avaliada mas NÃO mudou → a consequência não chega aqui
-          stopped.add(n);
+          stopped.add(n); // `cur` avaliada e NÃO mudou → consequência não chega
           continue;
         }
-        // fronteira (cur,n) mudou de verdade → n é afetada e avaliada
         affected.add(n);
         queue.push(n);
         const regN = this.topology.getRegion(n);
-        const curMat = this.materials.get(n);
-        if (!regN || !curMat) {
+        const occN = next.get(n);
+        if (!regN || !occN) {
           stopped.add(n);
           continue;
         }
-        if (regN.locked || regN.protectedVoid) {
-          stopped.add(n); // bloqueada: sem tocar — consequência para aqui
+        if (occN.kind === 'void') {
+          stopped.add(n); // vazio: sem tocar — consequência para aqui
+          blockedNotes.push(`${n} bloqueada (vazio protegido)`);
           continue;
         }
-        const decision = this.adaptMaterialDecision(n, curMat);
+        const curMat = occN.material;
+        const authority = this.authorities.get(n);
+        if (regN.locked || authority?.autoAdapt === false) {
+          stopped.add(n); // bloqueada: sem tocar — consequência para aqui
+          blockedNotes.push(`${n} bloqueada (locked/vazio/autoAdapt=false)`);
+          continue;
+        }
+        const decision = this.adaptMaterialDecision(n, curMat, viewMat);
         if (!decision.coherent) {
           stopped.add(n);
           conflictNotes.push(`${n}: ${decision.note ?? 'sem alternativa coerente'}`);
           continue;
         }
         if (decision.next !== curMat) {
-          this.materials.set(n, decision.next);
-          this.syncStrata(n, decision.next);
+          next.set(n, { kind: 'solid', material: decision.next });
           adapted.push(n);
           changed.add(n);
         } else {
@@ -358,16 +583,52 @@ export class WorldKernel {
       }
     }
 
+    /* 4 · RESTRIÇÕES OBRIGATÓRIAS sobre o estado provisório — qualquer
+       fronteira inválida que a operação tocou → CONFLITO: rollback total. */
+    const violations: string[] = [];
+    for (const id of changed) {
+      const ma = viewMat(id);
+      if (!ma) continue;
+      for (const n of this.topology.findEdgeNeighbors(id)) {
+        const mb = viewMat(n);
+        if (!mb) continue;
+        if (!transitionAllowed(ma, mb)) {
+          const blocked = blockedNotes.find((b) => b.startsWith(n + ' '));
+          violations.push(
+            `${id}(${ma}) ↔ ${n}(${mb})${blocked ? ` — ${blocked}` : ''}`,
+          );
+        }
+      }
+    }
+    if (violations.length > 0) {
+      return fail(
+        'BOUNDARY_CONFLICT',
+        `Conflito de fronteiras: ${violations.join('; ')}. NENHUMA alteração aplicada (transação revertida — sem estado parcial).`,
+      );
+    }
+
+    /* 5 · CONFIRMAÇÃO ATÔMICA — só agora o estado comprometido é publicado. */
+    this.occupancies.clear();
+    for (const [id, occ] of next) this.occupancies.set(id, occ);
+    const commitIds = [...changed];
+    for (const id of commitIds) {
+      const occ = next.get(id);
+      if (occ && occ.kind === 'solid') this.syncStrata(id, occ.material);
+    }
+    this.version++;
+
     const validation = this.topology.validateTopology();
     const costMs = performance.now() - t0;
     const affectedList = [...affected];
     const preserved = allBefore.filter((id) => !affected.has(id));
     const adaptedDesc =
       adapted.length > 0
-        ? adapted.map((id) => `${id}→${this.materials.get(id)}`).join(', ')
+        ? adapted.map((id) => `${id}→${viewMat(id)}`).join(', ')
         : 'nenhuma (estado atual já era o ótimo)';
     const conflictDesc =
       conflictNotes.length > 0 ? ` Conflitos reportados: ${conflictNotes.join('; ')}.` : '';
+    const blockedDesc =
+      blockedNotes.length > 0 ? ` Bloqueios: ${blockedNotes.join('; ')}.` : '';
     return this.finish({
       intent: 'assign_material',
       ok: validation.valid,
@@ -376,8 +637,9 @@ export class WorldKernel {
       preserved,
       propagationStoppedAt: [...stopped],
       adapted,
+      provenance: { before: versionBefore, after: this.version },
       costMs,
-      explain: `Material de "${regionId}" → ${material}. Adaptações em cascata: ${adaptedDesc}; consequências reais: ${affectedList.length} região(ões) afetada(s); propagação parou em ${stopped.size} (avaliação sem mudança ou fronteira inalterada); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.${conflictDesc}`,
+      explain: `Material de "${regionId}" → ${material}. Adaptações em cascata: ${adaptedDesc}; consequências reais: ${affectedList.length} região(ões) afetada(s); propagação parou em ${stopped.size} (avaliação sem mudança ou fronteira inalterada); ${preserved.length} intacta(s). Invariantes: ${validation.valid ? 'OK' : 'FALHAM'}.${conflictDesc}${blockedDesc}`,
     });
   }
 
@@ -386,14 +648,16 @@ export class WorldKernel {
    * cascata: co-autoria determinística sobre os materiais SÓLIDOS (água
    * só entra por edição explícita do designer), com ESTABILIDADE — se o
    * material atual empatar no score com o melhor candidato, mantém-se.
+   * `viewMat` lê o estado PROVISÓRIO da transação em curso.
    */
   private adaptMaterialDecision(
     regionId: RegionId,
     current: MaterialId,
+    viewMat: (id: RegionId) => MaterialId | undefined,
   ): { next: MaterialId; coherent: boolean; note?: string } {
     const neighborMaterials = this.topology
       .findEdgeNeighbors(regionId)
-      .map((id) => this.materials.get(id))
+      .map((id) => viewMat(id))
       .filter((m): m is MaterialId => m !== undefined);
     const result = coAuthorPropose({
       candidates: ADAPT_CANDIDATES.map((m) => ({ id: m, label: m, material: m })),
@@ -482,12 +746,12 @@ export class WorldKernel {
 
   /** Diagnóstico de fronteiras: por que é que uma ligação é válida ou rejeitada. */
   evaluateBoundaries(regionId: RegionId): BoundaryCheck[] {
-    const material = this.materials.get(regionId);
+    const material = this.materialOf(regionId);
     if (!material) return [];
     const rule = DEFAULT_RULES.find((r) => r.id === 'material_transition');
     if (!rule) return [];
     return this.topology.findEdgeNeighbors(regionId).map((neighborId) => {
-      const neighborMaterial = this.materials.get(neighborId);
+      const neighborMaterial = this.materialOf(neighborId);
       const verdict = rule.evaluate({
         candidateMaterial: material,
         neighborMaterials: neighborMaterial ? [neighborMaterial] : [],
@@ -512,9 +776,30 @@ export class WorldKernel {
     options: { voidContext?: boolean; input?: Partial<CoAuthorInput> } = {},
   ): CoAuthorResult & { reason?: string } {
     const t0 = performance.now();
+    // Round 3 (linha de auditoria7): consultar uma região inexistente é
+    // NOT_FOUND explícito — nunca uma proposta para o vazio nem exceção.
+    if (!this.topology.getRegion(regionId)) {
+      this.finish({
+        intent: 'propose_fill',
+        ok: false,
+        reason: 'NOT_FOUND',
+        affected: [],
+        preserved: this.topology.getAllRegions().map((r) => r.id),
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain: `Região "${regionId}" não encontrada — nada foi proposto.`,
+      });
+      return {
+        alternatives: [],
+        entropy: EMPTY_ENTROPY,
+        coherent: false,
+        explain: `Região "${regionId}" não encontrada — nada foi proposto.`,
+        reason: 'NOT_FOUND',
+      };
+    }
     const neighborMaterials = this.topology
       .findEdgeNeighbors(regionId)
-      .map((id) => this.materials.get(id))
+      .map((id) => this.materialOf(id))
       .filter((m): m is MaterialId => m !== undefined);
 
     // WB20-03 (auditoria A): a propriedade protectedVoid da região É
@@ -573,89 +858,173 @@ export class WorldKernel {
 
   getLogical(regionId: RegionId): LogicalOccupancy | undefined {
     const region = this.topology.getRegion(regionId);
-    const material = this.materials.get(regionId);
-    if (!region || !material) return undefined;
+    const occupancy = this.occupancies.get(regionId);
+    if (!region || !occupancy) return undefined;
+    const authority = this.authorities.get(regionId) ?? {
+      locked: region.locked,
+      autoAdapt: true,
+      owner: 'designer' as const,
+    };
     return {
       regionId,
       layer: region.layer,
-      material,
+      material: occupancy.kind === 'solid' ? occupancy.material : undefined,
+      occupancy: { ...occupancy },
+      authority: { ...authority },
       semanticFamily: region.semanticFamily,
       locked: region.locked,
       protectedVoid: region.protectedVoid,
     };
   }
 
+  /** Round 3: devolve CÓPIA — mutar o retorno nunca muda o kernel. */
   getVisual(regionId: RegionId): VisualGeometry | undefined {
-    return this.visuals.get(regionId);
+    const v = this.visuals.get(regionId);
+    if (!v) return undefined;
+    return { ...v, strata: v.strata.map((s) => ({ ...s })) };
   }
 
+  /** Round 3: devolve CÓPIA — mutar o retorno nunca muda o kernel. */
   getCollision(regionId: RegionId): CollisionShape | undefined {
-    return this.collisions.get(regionId);
+    const c = this.collisions.get(regionId);
+    return c ? { ...c } : undefined;
   }
 
   /* ─────────────────── Validação & determinismo ─────────────────── */
 
   /**
-   * Validação SEMÂNTICA (separada da topológica — WB20-03 #4):
-   * coerência entre os três estratos. A topologia pode estar perfeita
-   * enquanto os estratos estão dessincronizados — por isso são relatórios
-   * DISTINTOS e só o combinador `validate()` os funde em `valid`.
+   * Round 3 — validação de OCUPAÇÃO (antes "semântica"): o mapa lógico
+   * cobre todas as regiões do DCEL, sólidos estão sincronizados com os
+   * estratos visual/colisão, e vazios NÃO têm material fictício.
    */
-  validateSemantics(): { valid: boolean; problems: string[] } {
+  validateOccupancy(): { valid: boolean; problems: string[] } {
     const problems: string[] = [];
-    const materialIds = new Set(this.materials.keys());
-    for (const id of materialIds) {
-      const material = this.materials.get(id);
-      if (!material) {
-        problems.push(`${id}: sem material lógico`);
+    for (const [id, occ] of this.occupancies) {
+      if (!this.topology.getRegion(id)) {
+        problems.push(`${id}: ocupação órfã (sem região DCEL)`);
         continue;
       }
       const visual = this.visuals.get(id);
       const collision = this.collisions.get(id);
-      if (!visual) {
-        problems.push(`${id}: sem estrato visual`);
-      } else if (
-        JSON.stringify(visual.strata) !== JSON.stringify(strataForMaterial(material))
-      ) {
-        problems.push(`${id}: visual.strata dessincronizado do material lógico=${material}`);
-      }
-      if (!collision) {
-        problems.push(`${id}: sem estrato de colisão`);
-      } else if (collision.walkableTop !== (material !== 'water')) {
-        problems.push(`${id}: walkableTop=${collision.walkableTop} incoerente com material=${material}`);
+      if (occ.kind === 'solid') {
+        if (!visual) {
+          problems.push(`${id}: sem estrato visual`);
+        } else if (
+          JSON.stringify(visual.strata) !== JSON.stringify(strataForMaterial(occ.material))
+        ) {
+          problems.push(`${id}: visual.strata dessincronizado do material lógico=${occ.material}`);
+        }
+        if (!collision) {
+          problems.push(`${id}: sem estrato de colisão`);
+        } else if (collision.walkableTop !== (occ.material !== 'water')) {
+          problems.push(`${id}: walkableTop=${collision.walkableTop} incoerente com material=${occ.material}`);
+        }
+      } else {
+        // vazio: estratos coerentes com a AUSCÊNCIA de superfície sólida
+        if (!visual) {
+          problems.push(`${id}: sem estrato visual`);
+        } else if (visual.strata.length !== 0) {
+          problems.push(`${id}: vazio com estratos visuais (material fictício?)`);
+        }
+        if (!collision) {
+          problems.push(`${id}: sem estrato de colisão`);
+        } else if (collision.walkableTop) {
+          problems.push(`${id}: vazio com colisão caminhável`);
+        }
       }
     }
     for (const id of this.visuals.keys()) {
-      if (!materialIds.has(id)) problems.push(`${id}: órfã no estrato visual`);
+      if (!this.occupancies.has(id)) problems.push(`${id}: órfã no estrato visual`);
     }
     for (const id of this.collisions.keys()) {
-      if (!materialIds.has(id)) problems.push(`${id}: órfã no estrato de colisão`);
+      if (!this.occupancies.has(id)) problems.push(`${id}: órfã no estrato de colisão`);
     }
-    // Auditoria (observação4a): o mapa lógico tem de cobrir TODAS as
-    // regiões do DCEL — `topology` é público e uma região criada
+    // Linha de auditoria4a: `topology` é público — uma região criada
     // direto no backend sem passar pelo kernel não pode passar despercebida.
     for (const r of this.topology.getAllRegions()) {
-      if (!materialIds.has(r.id)) problems.push(`${r.id}: região DCEL sem material lógico`);
+      if (!this.occupancies.has(r.id)) problems.push(`${r.id}: região DCEL sem material lógico`);
     }
     return { valid: problems.length === 0, problems };
   }
 
   /**
-   * Validação COMBINADA: topológica (DCEL) + semântica (estratos).
-   * Mantém o shape de `TopologyValidationReport` para compatibilidade
-   * (`.valid`, `.regionCount`) mas `valid` exige AMBAS — e `.semantics`
-   * deixa a separação explícita.
+   * Round 3 — validação GLOBAL de FRONTERRAS (linha de auditoria C):
+   * um mundo pode ter topologia perfeita e estratos sincronizados e
+   * ainda assim uma fronteira semanticamente incoerente (ex.: relva|água).
+   * Este validador apanha também pares novos criados por mutações
+   * diretas no DCEL (fora do kernel).
    */
-  validate(): TopologyValidationReport & {
+  validateBoundaries(): { valid: boolean; problems: string[] } {
+    const problems = this.invalidBoundaryPairs().map(
+      (p) => `${p.a} ↔ ${p.b}: transição inválida (${p.ma} ↔ ${p.mb})`,
+    );
+    return { valid: problems.length === 0, problems };
+  }
+
+  /**
+   * Round 3 — validação de AUTORIDADE: locked, fillPolicy e proveniência
+   * coerentes entre o DCEL e o kernel (adulteração de mapas apanhada).
+   */
+  validateAuthority(): { valid: boolean; problems: string[] } {
+    const problems: string[] = [];
+    for (const r of this.topology.getAllRegions()) {
+      const auth = this.authorities.get(r.id);
+      const occ = this.occupancies.get(r.id);
+      if (!auth) {
+        problems.push(`${r.id}: sem autoridade registada`);
+        continue;
+      }
+      if (auth.locked !== Boolean(r.locked)) {
+        problems.push(
+          `${r.id}: authority.locked=${auth.locked} dessincronizado do DCEL locked=${String(r.locked)}`,
+        );
+      }
+      const shouldProtect = occ?.kind === 'void' && occ.fillPolicy === 'forbidden';
+      if (Boolean(r.protectedVoid) !== Boolean(shouldProtect)) {
+        problems.push(
+          `${r.id}: protectedVoid DCEL=${String(r.protectedVoid)} incoerente com fillPolicy=${occ?.kind === 'void' ? occ.fillPolicy : 'solid'}`,
+        );
+      }
+    }
+    for (const id of this.authorities.keys()) {
+      if (!this.topology.getRegion(id)) problems.push(`${id}: autoridade órfã (sem região DCEL)`);
+    }
+    return { valid: problems.length === 0, problems };
+  }
+
+  /**
+   * Round 3 — "topologia válida" NUNCA é "mundo coerente": `validateWorld`
+   * combina os quatro domínios e só declara válido quem passa em todos.
+   */
+  validateWorld(): TopologyValidationReport & {
+    occupancy: { valid: boolean; problems: string[] };
+    boundaries: { valid: boolean; problems: string[] };
+    authority: { valid: boolean; problems: string[] };
+    /** Alias legado de `occupancy` (compat com WB20-03). */
     semantics: { valid: boolean; problems: string[] };
   } {
     const topology = this.topology.validateTopology();
-    const semantics = this.validateSemantics();
+    const occupancy = this.validateOccupancy();
+    const boundaries = this.validateBoundaries();
+    const authority = this.validateAuthority();
     return {
       ...topology,
-      semantics,
-      valid: topology.valid && semantics.valid,
+      occupancy,
+      boundaries,
+      authority,
+      semantics: occupancy,
+      valid: topology.valid && occupancy.valid && boundaries.valid && authority.valid,
     };
+  }
+
+  /** Alias legado (WB20-03): mesma inspeção de `validateOccupancy`. */
+  validateSemantics(): { valid: boolean; problems: string[] } {
+    return this.validateOccupancy();
+  }
+
+  /** Combinador (shape legado): funde os quatro domínios em `valid`. */
+  validate(): ReturnType<WorldKernel['validateWorld']> {
+    return this.validateWorld();
   }
 
   /** Alias explícito (mesmo contrato do backend): SÓ a topologia. */
@@ -665,12 +1034,15 @@ export class WorldKernel {
 
   /** Snapshot determinístico do estado do kernel (para provas de preservação). */
   snapshotState(regionIds?: RegionId[]): string {
-    const ids = (regionIds ?? [...this.materials.keys()]).sort();
+    const ids = (regionIds ?? [...this.occupancies.keys()]).sort();
     const payload = ids.map((id) => {
       const region = this.topology.getRegion(id);
+      const occ = this.occupancies.get(id);
       return {
         id,
-        material: this.materials.get(id) ?? null,
+        material: occ && occ.kind === 'solid' ? occ.material : null,
+        occupancy: occ ?? null,
+        authority: this.authorities.get(id) ?? null,
         locked: region?.locked ?? null,
         protectedVoid: region?.protectedVoid ?? null,
         semanticFamily: region?.semanticFamily ?? null,
@@ -683,6 +1055,42 @@ export class WorldKernel {
   }
 
   /* ─────────────────── interno ─────────────────── */
+
+  /** Material sólido da região (undefined para vazios e desconhecidas). */
+  private materialOf(id: RegionId): MaterialId | undefined {
+    const occ = this.occupancies.get(id);
+    return occ && occ.kind === 'solid' ? occ.material : undefined;
+  }
+
+  /**
+   * Pares de fronteira com transição de material inválida (sobre o mapa
+   * indicado — por omissão o estado comprometido atual). Base do validador
+   * global e do aviso de criação incoerente.
+   */
+  private invalidBoundaryPairs(
+    view?: Map<RegionId, RegionOccupancy>,
+  ): Array<{ a: RegionId; b: RegionId; ma: MaterialId; mb: MaterialId }> {
+    const occMap = view ?? this.occupancies;
+    const mat = (id: RegionId): MaterialId | undefined => {
+      const o = occMap.get(id);
+      return o && o.kind === 'solid' ? o.material : undefined;
+    };
+    const out: Array<{ a: RegionId; b: RegionId; ma: MaterialId; mb: MaterialId }> = [];
+    const seen = new Set<string>();
+    for (const r of this.topology.getAllRegions()) {
+      const ma = mat(r.id);
+      if (!ma) continue;
+      for (const n of this.topology.findEdgeNeighbors(r.id)) {
+        const mb = mat(n);
+        if (!mb) continue;
+        const key = [r.id, n].sort().join('|');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!transitionAllowed(ma, mb)) out.push({ a: r.id, b: n, ma, mb });
+      }
+    }
+    return out;
+  }
 
   private finish(partial: Omit<OperationReport, 'opId'>): OperationReport {
     const report: OperationReport = {
