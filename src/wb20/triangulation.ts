@@ -110,10 +110,55 @@ function edgeBlocks(p1: Vec2XZ, p2: Vec2XZ, q1: Vec2XZ, q2: Vec2XZ): boolean {
   const [s1, s2, s3, s4] = [s(d1), s(d2), s(d3), s(d4)];
   if (s1 * s2 < 0 && s3 * s4 < 0) return true;
   if (s1 === 0 && s2 === 0 && s3 === 0 && s4 === 0) {
-    const overlap = (a0: number, a1: number, b0: number, b1: number) =>
-      !(Math.max(a0, a1) < Math.min(b0, b1) - POINT_EPS ||
-        Math.max(b0, b1) < Math.min(a0, a1) - POINT_EPS);
-    if (overlap(p1.x, p2.x, q1.x, q2.x) && overlap(p1.z, p2.z, q1.z, q2.z)) return true;
+    // colineares: só bloqueia se houver sobreposição de comprimento
+    // POSITIVO — contacto num único ponto (fim-a-fim) é legítimo entre
+    // anéis distintos (Round 4.1.2: toque ≠ sobreposição)
+    const between = (m: Vec2XZ, p: Vec2XZ, q: Vec2XZ): boolean =>
+      (m.x - p.x) * (m.x - q.x) + (m.z - p.z) * (m.z - q.z) < -1e-9;
+    const midP: Vec2XZ = { x: (p1.x + p2.x) / 2, z: (p1.z + p2.z) / 2 };
+    const midQ: Vec2XZ = { x: (q1.x + q2.x) / 2, z: (q1.z + q2.z) / 2 };
+    if (between(midP, q1, q2) || between(midQ, p1, p2)) return true;
+  }
+  return false;
+}
+
+/** Ponto sobre o SEGMENTO (colinear e dentro das projeções). */
+function pointOnSegment(p: Vec2XZ, a: Vec2XZ, b: Vec2XZ): boolean {
+  if (Math.abs(cross2(a, b, p)) > POINT_EPS) return false;
+  return (
+    p.x >= Math.min(a.x, b.x) - POINT_EPS &&
+    p.x <= Math.max(a.x, b.x) + POINT_EPS &&
+    p.z >= Math.min(a.z, b.z) - POINT_EPS &&
+    p.z <= Math.max(a.z, b.z) + POINT_EPS
+  );
+}
+
+/**
+ * Round 4.1.2 — simplicidade do anel: alguma aresta NÃO ADJACENTE
+ * cruza-se ou toca-se? (Polígonos auto-intersectados com área assinada
+ * NÃO nula passam pela validação de área — têm de ser apanhados aqui.)
+ */
+function hasSelfIntersection(ring: readonly Vec2XZ[]): boolean {
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a1 = ring[i];
+    const a2 = ring[(i + 1) % n];
+    for (let j = i + 1; j < n; j++) {
+      const adjacent = j === i + 1 || (i === 0 && j === n - 1);
+      if (adjacent) continue; // arestas vizinhas partilham vértice legitimamente
+      const b1 = ring[j];
+      const b2 = ring[(j + 1) % n];
+      if (edgeBlocks(a1, a2, b1, b2)) return true; // cruzam ou sobrepõem
+      // contacto: vértice de uma aresta sobre a outra (pinch/topologia inválida)
+      if (
+        pointOnSegment(a1, b1, b2) ||
+        pointOnSegment(a2, b1, b2) ||
+        pointOnSegment(b1, a1, a2) ||
+        pointOnSegment(b2, a1, a2)
+      ) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -157,43 +202,43 @@ function findBridge(
   const allHoleEdges: Edge[] = holes.flatMap((h) => edgesOf(h.ring));
   const mid = (a: Vec2XZ, b: Vec2XZ): Vec2XZ => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
 
-  for (const relaxed of [false, true]) {
-    let best: { mIdx: number; vIdx: number; d2: number } | null = null;
-    for (let mIdx = 0; mIdx < hole.length; mIdx++) {
-      const M = hole[mIdx];
-      for (let vIdx = 0; vIdx < ring.length; vIdx++) {
-        const V = ring[vIdx];
-        const d2 = (M.x - V.x) ** 2 + (M.z - V.z) ** 2;
-        if (d2 < POINT_EPS * POINT_EPS) continue;
-        if (best && d2 >= best.d2) continue; // primeiro vence empates
-        let blocked = false;
-        for (const [a, b] of ringEdges) {
+  // Round 4.1.2: UMA passagem, checks OBRIGATÓRIOS (não há passe "relaxado"):
+  // a ponte nunca sai do anel, nunca entra em furo algum (inclui contacto —
+  // "não permitir que a procura de uma ponte atravesse outro furo").
+  let best: { mIdx: number; vIdx: number; d2: number } | null = null;
+  for (let mIdx = 0; mIdx < hole.length; mIdx++) {
+    const M = hole[mIdx];
+    for (let vIdx = 0; vIdx < ring.length; vIdx++) {
+      const V = ring[vIdx];
+      const d2 = (M.x - V.x) ** 2 + (M.z - V.z) ** 2;
+      if (d2 < POINT_EPS * POINT_EPS) continue;
+      if (best && d2 >= best.d2) continue; // primeiro vence empates
+      let blocked = false;
+      for (const [a, b] of ringEdges) {
+        if (edgeBlocks(M, V, a, b)) { blocked = true; break; }
+      }
+      if (!blocked) {
+        for (const [a, b] of allHoleEdges) {
           if (edgeBlocks(M, V, a, b)) { blocked = true; break; }
         }
-        if (!blocked) {
-          for (const [a, b] of allHoleEdges) {
-            if (edgeBlocks(M, V, a, b)) { blocked = true; break; }
-          }
-        }
-        if (blocked) continue;
-        const m = mid(M, V);
-        // o caminho tem de estar DENTRO do anel — furo fora → nunca
-        if (pointRelation(m, ring) === 'out') continue;
-        if (!relaxed) {
-          if (pointRelation(m, hole) !== 'out') continue;
-          let bad = false;
-          for (let h = 0; h < holes.length; h++) {
-            if (h === holeIndex) continue;
-            if (pointRelation(m, holes[h].ring) === 'in') { bad = true; break; }
-          }
-          if (bad) continue;
-        }
-        best = { mIdx, vIdx, d2 };
       }
+      if (blocked) continue;
+      const m = mid(M, V);
+      // dentro do anel (furo fora → nunca ganha ponte)…
+      if (pointRelation(m, ring) === 'out') continue;
+      // …fora do próprio furo…
+      if (pointRelation(m, hole) !== 'out') continue;
+      // …e fora de QUALQUER outro furo (inclusive na fronteira)
+      let crossesHole = false;
+      for (let h = 0; h < holes.length; h++) {
+        if (h === holeIndex) continue;
+        if (pointRelation(m, holes[h].ring) !== 'out') { crossesHole = true; break; }
+      }
+      if (crossesHole) continue;
+      best = { mIdx, vIdx, d2 };
     }
-    if (best) return { mIdx: best.mIdx, vIdx: best.vIdx };
   }
-  return null;
+  return best ? { mIdx: best.mIdx, vIdx: best.vIdx } : null;
 }
 
 /** Aplica a ponte numa cópia de trabalho (keyhole: repete M e V). */
@@ -328,7 +373,24 @@ export function triangulatePolygonWithHoles(
     indices: [],
   });
 
-  // ── validação de entrada (nunca inventar geometria a partir de lixo) ──
+  // ── validação de entrada (Round 4.1.2: TOPOLOGIA antes de qualquer ──
+  //    área, orientação ou ponte — nunca inventar geometria de lixo) ──
+
+  //1) coordenadas não finitas: NaN/Infinity rejeitados IMEDIATAMENTE
+  for (const p of outer) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+      return fail('INVALID_INPUT', 'coordenada não finita no anel exterior (NaN ou Infinity)');
+    }
+  }
+  for (let i = 0; i < holes.length; i++) {
+    for (const p of holes[i]) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
+        return fail('INVALID_INPUT', `coordenada não finita no furo #${i} (NaN ou Infinity)`);
+      }
+    }
+  }
+
+  //2) exterior: vértices distintos, área, SIMPLICIDADE
   const outerD = dedupe(outer);
   if (outerD.length < 3) {
     return fail('INVALID_INPUT', `exterior com ${outerD.length} vértice(s) distintos — mínimo3`);
@@ -337,6 +399,14 @@ export function triangulatePolygonWithHoles(
   if (Math.abs(signedArea2(normOuter)) <= AREA_EPS) {
     return fail('INVALID_INPUT', 'anel exterior com área nula (degenerado)');
   }
+  if (hasSelfIntersection(normOuter)) {
+    return fail(
+      'INVALID_INPUT',
+      'anel exterior auto-intersectado (arestas não adjacentes cruzam-se ou tocam-se)',
+    );
+  }
+
+  //3) furos: vértices distintos, área, SIMPLICIDADE
   const prepared: { ring: Vec2XZ[]; i: number }[] = [];
   for (let i = 0; i < holes.length; i++) {
     const d = dedupe(holes[i]);
@@ -347,21 +417,73 @@ export function triangulatePolygonWithHoles(
     if (Math.abs(signedArea2(o)) <= AREA_EPS) {
       return fail('INVALID_INPUT', `furo #${i} com área nula (degenerado)`);
     }
-    for (const [ha, hb] of edgesOf(o)) {
+    if (hasSelfIntersection(o)) {
+      return fail(
+        'INVALID_INPUT',
+        `furo #${i} auto-intersectado (arestas não adjacentes cruzam-se ou tocam-se)`,
+      );
+    }
+    prepared.push({ ring: o, i });
+  }
+
+  //4) furo ↔ exterior: tem de estar ESTRITAMENTE dentro — tocar a
+  //    fronteira é inválido; cruzar é inválido; estar totalmente FORO
+  //    cai no estágio de ponte → BRIDGE_NOT_FOUND (caso do R4.8)
+  for (const { ring: h, i } of prepared) {
+    for (const v of h) {
+      if (pointRelation(v, normOuter) === 'on') {
+        return fail(
+          'INVALID_INPUT',
+          `furo #${i} toca o anel exterior (tem de estar estritamente dentro)`,
+        );
+      }
+    }
+    for (const [ha, hb] of edgesOf(h)) {
       for (const [ea, eb] of edgesOf(normOuter)) {
         if (edgeBlocks(ha, hb, ea, eb)) {
           return fail('INVALID_INPUT', `furo #${i} cruza o anel exterior`);
         }
       }
-      for (let j = 0; j < i; j++) {
-        for (const [ga, gb] of edgesOf(prepared[j].ring)) {
-          if (edgeBlocks(ha, hb, ga, gb)) {
-            return fail('INVALID_INPUT', `furo #${i} cruza o furo #${prepared[j].i}`);
-          }
+    }
+  }
+
+  //5) furo ↔ furo: cruzam → sobrepostos; tocam → tocados; contenção
+  //    total → aninhados (semântica de furos aninhados NÃO definida)
+  for (let a = 0; a < prepared.length; a++) {
+    for (let b = a + 1; b < prepared.length; b++) {
+      const pa = prepared[a];
+      const pb = prepared[b];
+      let crossing = false;
+      for (const [ha, hb] of edgesOf(pa.ring)) {
+        for (const [gb, gc] of edgesOf(pb.ring)) {
+          if (edgeBlocks(ha, hb, gb, gc)) { crossing = true; break; }
+        }
+        if (crossing) break;
+      }
+      if (crossing) {
+        return fail('INVALID_INPUT', `furos #${pa.i} e #${pb.i} sobrepostos (arestas cruzam-se)`);
+      }
+      let touch = false;
+      for (const v of pa.ring) {
+        if (pointRelation(v, pb.ring) === 'on') { touch = true; break; }
+      }
+      if (!touch) {
+        for (const v of pb.ring) {
+          if (pointRelation(v, pa.ring) === 'on') { touch = true; break; }
         }
       }
+      if (touch) {
+        return fail('INVALID_INPUT', `furos #${pa.i} e #${pb.i} tocam-se`);
+      }
+      const aInB = pa.ring.every((v) => pointRelation(v, pb.ring) === 'in');
+      const bInA = pb.ring.every((v) => pointRelation(v, pa.ring) === 'in');
+      if (aInB || bInA) {
+        return fail(
+          'INVALID_INPUT',
+          `furos #${pa.i} e #${pb.i} aninhados — aninhamento de furos não suportado`,
+        );
+      }
     }
-    prepared.push({ ring: o, i });
   }
 
   // ── sequência de pontes sobre CÓPIA de trabalho ──
