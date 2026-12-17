@@ -26,11 +26,12 @@ import {
   type CoAuthorInput,
   type CoAuthorResult,
 } from './coAuthor';
-import { planPlatform, strataForMaterial } from './platformPlan';
+import { planPlatform, strataForMaterial, type PlanPlatformFailure } from './platformPlan';
 
 /** Materiais sólidos admitidos em adaptação automática (água = edição explícita). */
 const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
 import type {
+  Alternative,
   CollisionShape,
   EntropyReport,
   FillConfirmation,
@@ -59,6 +60,16 @@ const EMPTY_ENTROPY: EntropyReport = {
 type ResolvedOccupancy =
   | { ok: true; occupancy: RegionOccupancy; protectedVoid: boolean }
   | { ok: false; explain: string };
+
+/** Round 3.2 — igualdade estrutural de ocupações (verificação de proposta). */
+function sameOccupancy(a: RegionOccupancy, b: RegionOccupancy): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'solid' && b.kind === 'solid') return a.material === b.material;
+  if (a.kind === 'void' && b.kind === 'void') {
+    return a.intent === b.intent && a.fillPolicy === b.fillPolicy;
+  }
+  return false;
+}
 
 /**
  * Round 3 — resolve a ocupação do spec ANTES de criar: sólido com
@@ -175,17 +186,23 @@ export class WorldKernel {
   private fillSeq = 0;
   private lastReport?: OperationReport;
   /**
-   * Round 3.1: propostas de preenchimento em aberto — cada uma guarda o
-   * CONTEXTO (candidatos) em que foi produzida; a confirmação reavalia.
+   * Round 3.1/3.2: propostas de preenchimento em aberto — cada uma guarda
+   * um snapshot INDEPENDENTE e imutável do CONTEXTO (candidatos copiados e
+   * congelados) + a ocupação INICIAL do alvo; a confirmação reavalia o
+   * estado atual E verifica que o alvo continua no estado da proposta.
    */
   private readonly fillProposals = new Map<
     string,
     {
       proposal: FillProposal;
-      candidates: CoAuthorInput['candidates'];
+      candidates: ReadonlyArray<CoAuthorInput['candidates'][number]>;
       voidContext: boolean;
+      /** Ocupação do alvo NO MOMENTO da proposta (Round 3.2). */
+      initialOccupancy: RegionOccupancy;
     }
   >();
+  /** Propostas já consumidas — reutilizar o id → `PROPOSAL_ALREADY_CONSUMED`. */
+  private readonly consumedProposals = new Set<string>();
   /** Contador de mutações (diagnóstico de propostas Q-002: "o mundo mudou?"). */
   private version = 0;
 
@@ -706,13 +723,20 @@ export class WorldKernel {
     });
   }
 
+  /** Round 3.2 — consumo: apaga a proposta e bloqueia reutilização do id. */
+  private consumeProposal(proposalId: string): void {
+    this.fillProposals.delete(proposalId);
+    this.consumedProposals.add(proposalId);
+  }
+
   /**
    * Round 3.1 — ciclo COMPLETO de propostas (proposal-only):
    * proposeFill produz a proposta com contexto → o designer escolhe →
    * ESTA operação reavalia o estado ATUAL (filosofia de
    * `confirmConnectionProposal`) e só então efetiva transacionalmente.
    * Vazio `forbidden` é recusa ABSOLUTA; candidate/cenário obsoletos →
-   * `PROPOSAL_STALE` sem qualquer mutação.
+   * `PROPOSAL_STALE` sem qualquer mutação; id reutilizado →
+   * `PROPOSAL_ALREADY_CONSUMED` (Round 3.2).
    */
   confirmFillProposal(confirmation: FillConfirmation): OperationReport {
     const t0 = performance.now();
@@ -732,12 +756,23 @@ export class WorldKernel {
 
     const record = this.fillProposals.get(confirmation.proposalId);
     if (!record) {
+      // Round 3.2: proposta já consumida → recusa explícita de reutilização
+      if (this.consumedProposals.has(confirmation.proposalId)) {
+        return fail(
+          'PROPOSAL_ALREADY_CONSUMED',
+          `Proposta "${confirmation.proposalId}" já foi consumida — o mesmo id não executa outra mutação. Nada foi alterado.`,
+        );
+      }
       return fail(
         'NO_PROPOSAL',
         `Proposta "${confirmation.proposalId}" não encontrada — nada foi alterado.`,
       );
     }
-    const { proposal, candidates, voidContext } = record;
+    const { proposal, voidContext } = record;
+    // cópia mutável de TRABALHO — a fonte é o snapshot congelado guardado
+    const candidates: CoAuthorInput['candidates'][number][] = record.candidates.map((c) => ({
+      ...c,
+    }));
     const regionId = proposal.regionId;
     const region = this.topology.getRegion(regionId);
     const occupancy = this.occupancies.get(regionId);
@@ -745,6 +780,15 @@ export class WorldKernel {
       return fail(
         'PROPOSAL_STALE',
         `Proposta "${proposal.id}" obsoleta: região "${regionId}" já não existe (versão ${proposal.worldVersion}→${this.version}) — nada foi alterado.`,
+      );
+    }
+    // Round 3.2: o alvo tem de CONTINUAR na ocupação em que a proposta
+    // nasceu — mudou por fora → obsoleta (worldVersion é só diagnóstico;
+    // a prova é o estado REAL, doutrina Q-002).
+    if (!sameOccupancy(occupancy, record.initialOccupancy)) {
+      return fail(
+        'PROPOSAL_STALE',
+        `Proposta "${proposal.id}" obsoleta: ocupação de "${regionId}" mudou desde a criação (era ${JSON.stringify(record.initialOccupancy)}, é ${JSON.stringify(occupancy)}) — nada foi alterado.`,
       );
     }
     // Recusa ABSOLUTA: vazio protegido nunca é preenchível, nem por proposta
@@ -763,6 +807,7 @@ export class WorldKernel {
     }
     // "manter aberto" é uma decisão legítima — confirmar não muta nada
     if (!chosen.material) {
+      this.consumeProposal(proposal.id); // decisão tomada → proposta fechada
       return this.finish({
         intent: 'confirm_fill',
         ok: true,
@@ -815,6 +860,7 @@ export class WorldKernel {
     }
     // No-op: o alvo já é o material escolhido
     if (occupancy.kind === 'solid' && occupancy.material === chosen.material) {
+      this.consumeProposal(proposal.id); // decisão realizada → proposta fechada
       return this.finish({
         intent: 'confirm_fill',
         ok: true,
@@ -828,13 +874,16 @@ export class WorldKernel {
       });
     }
     // Núcleo transacional: fronteiras obrigatórias + commit atómico
-    return this.transactionalAssign(regionId, chosen.material, {
+    const outcome = this.transactionalAssign(regionId, chosen.material, {
       t0,
       versionBefore,
       allBefore,
       intent: 'confirm_fill',
       note: ` Proposta "${proposal.id}" confirmada → "${confirmation.alternativeId}" (reavaliada no estado atual).`,
     });
+    // Round 3.2: consumir APÓS confirmação bem-sucedida (falha → pode repetir)
+    if (outcome.ok) this.consumeProposal(proposal.id);
+    return outcome;
   }
 
   /**
@@ -1039,15 +1088,31 @@ export class WorldKernel {
       seed: options.input?.seed ?? this.seed,
     });
 
-    // Round 3.1: a proposta guarda o CONTEXTO (candidatos + voidContext)
-    // em que foi produzida — a confirmação reavalia com ele.
-    const proposal: FillProposal = {
+    // Round 3.2: snapshots INDEPENDENTES e IMUTÁVEIS — os candidatos de
+    // INPUT (com material, para a reavaliação) e as alternativas de
+    // RESULTADO (para o designer) são copiados e congelados: adulteração
+    // externa do array original NÃO afeta o guardado. Junto fica a
+    // ocupação inicial do alvo, verificada na confirmação.
+    const frozenCandidates = Object.freeze(
+      candidates.map((c) => Object.freeze({ ...c })),
+    );
+    const frozenAlternatives = Object.freeze(
+      result.alternatives.map((a) => Object.freeze({ ...a })),
+    );
+    const proposal: FillProposal = Object.freeze({
       id: `fill_prop_${++this.fillSeq}`,
       regionId,
       worldVersion: this.version,
-      alternatives: result.alternatives,
-    };
-    this.fillProposals.set(proposal.id, { proposal, candidates, voidContext });
+      alternatives: frozenAlternatives,
+    });
+    // invariante região⇔ocupação (validateOccupancy) garante a existência
+    const initialOccupancy = Object.freeze({ ...this.occupancies.get(regionId)! });
+    this.fillProposals.set(proposal.id, {
+      proposal,
+      candidates: frozenCandidates,
+      voidContext,
+      initialOccupancy,
+    });
 
     this.lastReport = this.finish({
       intent: 'propose_fill',
@@ -1075,8 +1140,18 @@ export class WorldKernel {
 
   planPlatform(
     regionId: RegionId,
-  ): PlatformPlan | { ok: false; reason: string } {
-    return planPlatform(this.topology, regionId);
+  ): PlatformPlan | PlanPlatformFailure {
+    // Round 3.2: o material vem da OCUPAÇÃO LÓGICA ATUAL — nunca de
+    // `semanticFamily` (que pode ficar desatualizado após
+    // assignMaterial/confirmação de proposta). Sem ocupação sólida →
+    // NÃO existe plano de plataforma terrestre.
+    const material = this.materialOf(regionId);
+    if (!material) {
+      return this.topology.getRegion(regionId)
+        ? { ok: false, reason: 'REGION_NOT_SOLID' }
+        : { ok: false, reason: 'REGION_NOT_FOUND' };
+    }
+    return planPlatform(this.topology, regionId, { material });
   }
 
   /* ─────────────────── Acessos às três camadas ─────────────────── */
