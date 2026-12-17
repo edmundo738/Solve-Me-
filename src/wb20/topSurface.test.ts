@@ -636,3 +636,193 @@ describe('R4.8 · Falhas explícitas para geometrias não suportadas (Round 4.1.
     ).toThrow(/INVALID_INPUT/);
   });
 });
+
+describe('R4.9 · Validação topológica de entrada (Round 4.1.2)', () => {
+  it('auto-interseção com área NÃO nula → INVALID_INPUT (exterior e furo)', () => {
+    // clássico "flor de lis": auto-intersectado com signed area =4 ≠0 —
+    // a validação de área sozinha NÃO o apanharia
+    const selfCrossing: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 4, z: 0 },
+      { x: 1, z: 2 },
+      { x: 4, z: 4 },
+    ];
+    const rOuter = triangulatePolygonWithHoles(selfCrossing, []);
+    expect(rOuter.ok).toBe(false);
+    if (!rOuter.ok) {
+      expect(rOuter.reason).toBe('INVALID_INPUT');
+      expect(rOuter.explain).toContain('auto-intersectado');
+      expect(rOuter.indices).toEqual([]);
+      expect(rOuter.vertices).toEqual(selfCrossing); // original preservado
+    }
+
+    const validOuter: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 8, z: 0 },
+      { x: 8, z: 8 },
+      { x: 0, z: 8 },
+    ];
+    const rHole = triangulatePolygonWithHoles(validOuter, [selfCrossing]);
+    expect(rHole.ok).toBe(false);
+    if (!rHole.ok) {
+      expect(rHole.reason).toBe('INVALID_INPUT');
+      expect(rHole.explain).toContain('furo #0');
+      expect(rHole.explain).toContain('auto-intersectado');
+      expect(rHole.indices).toEqual([]);
+    }
+  });
+
+  it('coordenadas não finitas (NaN/Infinity) rejeitadas antes de qualquer cálculo', () => {
+    const nanOuter: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: Number.NaN, z: 1 },
+      { x: 1, z: 0 },
+    ];
+    const r1 = triangulatePolygonWithHoles(nanOuter, []);
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      expect(r1.reason).toBe('INVALID_INPUT');
+      expect(r1.explain).toContain('não finita');
+      expect(r1.explain).toContain('exterior');
+    }
+
+    const infHole: Vec2XZ[] = [
+      { x: 1, z: 1 },
+      { x: Number.POSITIVE_INFINITY, z: 1 },
+      { x: 1, z: 4 },
+    ];
+    const r2 = triangulatePolygonWithHoles(
+      [
+        { x: 0, z: 0 },
+        { x: 6, z: 0 },
+        { x: 6, z: 6 },
+        { x: 0, z: 6 },
+      ],
+      [infHole],
+    );
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) {
+      expect(r2.reason).toBe('INVALID_INPUT');
+      expect(r2.explain).toContain('não finita');
+      expect(r2.explain).toContain('furo #0');
+    }
+
+    // nem chega ao TopSurfaceBuilder
+    expect(() => buildTopSurface(fakePlan(nanOuter, []))).toThrow(/INVALID_INPUT/);
+    expect(() => buildTopSurface(fakePlan(nanOuter, []))).toThrow(/não finita/);
+  });
+
+  it('furo que toca o exterior e furos aninhados → INVALID_INPUT explícito', () => {
+    const outer: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 16, z: 0 },
+      { x: 16, z: 10 },
+      { x: 0, z: 10 },
+    ];
+    // furo com vértices NA fronteira do exterior (não estritamente dentro)
+    const touchingHole: Vec2XZ[] = [
+      { x: 0, z: 1 },
+      { x: 3, z: 1 },
+      { x: 3, z: 3 },
+      { x: 0, z: 3 },
+    ];
+    const rTouch = triangulatePolygonWithHoles(outer, [touchingHole]);
+    expect(rTouch.ok).toBe(false);
+    if (!rTouch.ok) {
+      expect(rTouch.reason).toBe('INVALID_INPUT');
+      expect(rTouch.explain).toContain('toca o anel exterior');
+      expect(rTouch.indices).toEqual([]);
+    }
+
+    // furos aninhados (A dentro de B) — semântica não definida → rejeitado
+    const bigHole: Vec2XZ[] = [
+      { x: 2, z: 2 },
+      { x: 10, z: 2 },
+      { x: 10, z: 8 },
+      { x: 2, z: 8 },
+    ];
+    const innerHole: Vec2XZ[] = [
+      { x: 4, z: 4 },
+      { x: 6, z: 4 },
+      { x: 6, z: 6 },
+      { x: 4, z: 6 },
+    ];
+    const rNest1 = triangulatePolygonWithHoles(outer, [bigHole, innerHole]);
+    expect(rNest1.ok).toBe(false);
+    if (!rNest1.ok) {
+      expect(rNest1.reason).toBe('INVALID_INPUT');
+      expect(rNest1.explain).toContain('aninhados');
+    }
+    // ordem invertida dos furos → mesma recusa
+    const rNest2 = triangulatePolygonWithHoles(outer, [innerHole, bigHole]);
+    expect(rNest2.ok).toBe(false);
+    if (!rNest2.ok) expect(rNest2.explain).toContain('aninhados');
+  });
+
+  it('furos que se tocam ou se sobrepõem → INVALID_INPUT explícito', () => {
+    const outer: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 16, z: 0 },
+      { x: 16, z: 10 },
+      { x: 0, z: 10 },
+    ];
+    // sobrepostos: arestas cruzam-se
+    const overlapA: Vec2XZ[] = [
+      { x: 2, z: 2 },
+      { x: 6, z: 2 },
+      { x: 6, z: 6 },
+      { x: 2, z: 6 },
+    ];
+    const overlapB: Vec2XZ[] = [
+      { x: 5, z: 5 },
+      { x: 9, z: 5 },
+      { x: 9, z: 9 },
+      { x: 5, z: 9 },
+    ];
+    const rOver = triangulatePolygonWithHoles(outer, [overlapA, overlapB]);
+    expect(rOver.ok).toBe(false);
+    if (!rOver.ok) {
+      expect(rOver.reason).toBe('INVALID_INPUT');
+      expect(rOver.explain).toContain('sobrepostos');
+      expect(rOver.indices).toEqual([]);
+    }
+
+    // tocam-se apenas num vértice (canto comum)
+    const cornerA: Vec2XZ[] = [
+      { x: 2, z: 2 },
+      { x: 5, z: 2 },
+      { x: 5, z: 5 },
+      { x: 2, z: 5 },
+    ];
+    const cornerB: Vec2XZ[] = [
+      { x: 5, z: 5 },
+      { x: 8, z: 5 },
+      { x: 8, z: 8 },
+      { x: 5, z: 8 },
+    ];
+    const rTouch = triangulatePolygonWithHoles(outer, [cornerA, cornerB]);
+    expect(rTouch.ok).toBe(false);
+    if (!rTouch.ok) {
+      expect(rTouch.reason).toBe('INVALID_INPUT');
+      expect(rTouch.explain).toContain('tocam-se');
+      expect(rTouch.indices).toEqual([]);
+    }
+
+    // furos DISJUNTOS e válidos continuam a avançar (controlo positivo)
+    const ok = triangulatePolygonWithHoles(outer, [
+      [
+        { x: 2, z: 2 },
+        { x: 5, z: 2 },
+        { x: 5, z: 5 },
+        { x: 2, z: 5 },
+      ],
+      [
+        { x: 9, z: 4 },
+        { x: 13, z: 4 },
+        { x: 13, z: 8 },
+        { x: 9, z: 8 },
+      ],
+    ]);
+    expect(ok.ok).toBe(true);
+  });
+});
