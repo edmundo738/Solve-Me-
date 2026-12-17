@@ -96,6 +96,25 @@ export interface PlatformMeshResult {
   provenance: { silhouetteSeed: number; planHash: string };
 }
 
+/* ───────────── SEMÂNTICA VERTICAL (Round 3.2 — decisão documentada) ─────────────
+ * DUAS GRANDEZAS INDEPENDENTES (não fundir — proposta aceite pelo dono):
+ *
+ * 1. EXTENSÃO LÓGICA DE COLISÃO = `elevation { baseY, topY }` — a caixa de
+ *    colisão ocupa exatamente `[baseY, topY] × footprint` (com furos). É o
+ *    que o jogador encosta/pisa; nasce só de `CollisionSource`.
+ *
+ * 2. PROFUNDIDADE VISUAL DOS ESTRATOS = `Σ strata[].thicknessMeters`
+ *    (grass 4.0, dirt 3.6, sand 3.6, stone 3.0) — desce a partir de `topY`
+ *    como DESENHO das bandas nas paredes. Pode exceder `topY − baseY`
+ *    (ex.: pedra 3.0 vs pilha padrão `baseY=0, topY=1`): as bandas abaixo
+ *    de `baseY` são APENAS VISUAIS (vértices sem colisão — underside
+ *    decorativo). Uma ilha pode ter base rochosa visualmente profunda sem
+ *    criar colisão artificial; lógica/grade/ocupação ficam intactas.
+ *
+ * REGRA DE OURO: colisão nasce apenas de `CollisionSource` (footprint +
+ * elevação). Overhang, estratos e underside NUNCA entram na colisão.
+ */
+
 /** Sub-construtores (responsabilidades fixadas antes da implementação). */
 export interface TopSurfaceBuilder {
   build(plan: PlatformPlan): TopSurfaceData;
@@ -109,16 +128,31 @@ export interface StrataBandBuilder {
 export interface UndersideBuilder {
   build(plan: PlatformPlan): UndersideData;
 }
+
+/**
+ * ENTRADA DA COLISÃO (Round 3.2): só o que representa a ocupação lógica.
+ * `Pick` do plano — o construtor de colisão NÃO RECEBE `overhangMeters`,
+ * `strata`, `material`, `centroid` nem mais nada que possa expandir a
+ * colisão para além do footprint. O tipo impõe a separação que o
+ * comentário sozinho não garantia.
+ */
+export type CollisionSource = Pick<
+  PlatformPlan,
+  'regionId' | 'layer' | 'elevation' | 'outerRing' | 'holes'
+>;
+
 export interface CollisionProxyBuilder {
   /** Nunca recebe overhang — nasce do footprint lógico. */
-  buildFromOccupancy(plan: PlatformPlan): CollisionProxy;
+  buildFromOccupancy(source: CollisionSource): CollisionProxy;
 }
 
 /* ─────────────────── CRITÉRIOS DE APROVAÇÃO (Round 4) ───────────────────
  * | Teste     | Prova obrigatória                                        |
  * | área      | Σ triângulos == plan.areaSqMeters (exterior − furos)     |
  * | triângulos| nenhum degenerado (área > ε)                             |
- * | furos     | nenhum triângulo cobre centro de um furo                |
+ * | furos     | Σ área(triângulos ∩ furos) = 0 (ε) — a ÁREA TODA do     |
+ *             | furo tem de ficar livre (centro livre é insuficiente);   |
+ *             | soma dos triângulos = área LÍQUIDA                       |
  * | normais   | wind-order consistente (mesmo sentido em toda a malha)   |
  * | silhueta  | determinística e sem auto-interseção                     |
  * | colisão   | footprint == DCEL; overhang não aumenta colisão         |
