@@ -17,7 +17,7 @@
    ],
    "stoppedAt": [],
    "explain": "Região \"reg_00001\" criada (grass, 4 vértices, camada 0); 0 regiões existentes preservadas.",
-   "costMs": 0.6
+   "costMs": 0.3
   },
   {
    "step": 2,
@@ -29,7 +29,7 @@
    ],
    "stoppedAt": [],
    "explain": "Região \"reg_00002\" criada (dirt, 4 vértices, camada 0); dependência indireta: reg_00001 passaram a fazer fronteira; 0 regiões existentes preservadas.",
-   "costMs": 0.4
+   "costMs": 0.3
   },
   {
    "step": 3,
@@ -65,10 +65,11 @@
     "reg_00002"
    ],
    "stoppedAt": [
+    "reg_00002",
     "reg_00003"
    ],
-   "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK.",
-   "costMs": 0.6
+   "explain": "Material de \"reg_00001\" → sand. Adaptações em cascata: nenhuma (estado atual já era o ótimo); consequências reais: 2 região(ões) afetada(s); propagação parou em 2 (avaliação sem mudança ou fronteira inalterada); 2 intacta(s). Invariantes: OK.",
+   "costMs": 0.7
   },
   {
    "step": 6,
@@ -96,9 +97,11 @@
    "reg_00004"
   ],
   "propagationStoppedAt": [
+   "reg_00002",
    "reg_00003"
   ],
-  "costMs": 0.5999999940395355,
-  "explain": "Material de \"reg_00001\" → sand. Consequências reais: 2 região(ões) afetada(s); propagação parou em 1 fronteira(s) inalterada(s); 2 intacta(s). Invariantes: OK."
+  "adapted": [],
+  "costMs": 0.699999988079071,
+  "explain": "Material de \"reg_00001\" → sand. Adaptações em cascata: nenhuma (estado atual já era o ótimo); consequências reais: 2 região(ões) afetada(s); propagação parou em 2 (avaliação sem mudança ou fronteira inalterada); 2 intacta(s). Invariantes: OK."
  }
 }

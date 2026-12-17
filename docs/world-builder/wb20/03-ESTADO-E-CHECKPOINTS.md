@@ -152,7 +152,7 @@ Corrigir os problemas apontados na auditoria do proprietário — sem avançar p
 5. **Inspeção visual precisa** (`Wb20Viewer`): verde = SÓ o segmento de aresta partilhado; azul = SÓ o vértice partilhado (anel com marcador branco); vértices próprios discretos e nunca azuis; legenda corrigida; novo cenário `relations` (P1 aresta×P2, vértice×P3, proximidade×P4 @1,5 m).
 
 ###3. Ficheiros envolvidos
-`WorldKernel.ts`, `connection.ts`, `coAuthor.ts`, `platformPlan.ts` (+`strataForMaterial`), `scenarios.ts`, `Wb20Viewer.tsx`, `connection.test.ts` (expectativas corrigidas + adversarial), `wb20-03.test.ts` (novo,14 testes), `tools/capture-wb20.mjs`, `evidence/` (9 ficheiros re-capturados).
+`WorldKernel.ts`, `connection.ts`, `coAuthor.ts`, `platformPlan.ts` (+`strataForMaterial`), `scenarios.ts`, `Wb20Viewer.tsx`, `connection.test.ts` (expectativas corrigidas + adversarial), `wb20-03.test.ts` (novo; round1: **8 testes** — a menção "14" era um erro desta doc, corrigido no round2; round2: **11 testes**), `tools/capture-wb20.mjs`, `evidence/` (round1:9 ficheiros; round2:10 ficheiros re-capturados).
 
 ###4. Testes executados (comando → resultado → ambiente)
 - `npx tsc --noEmit` → **0 erros**
@@ -189,3 +189,32 @@ Iguais ao checkpoint WB20-02 (editor = passo5 Q-001; malha3D Front B).
 
 ###10. Próxima ação
 Aguardar direção do proprietário: integração com editor (passo5 Q-001) ou malha3D de plataforma.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 2 — Auditoria repetida (2 falhas em aberto)
+
+**Data:** 2026-12-12 · **Branch:** `arena/fb6ce274-solve-me` · **Regra:** nada de editor/malha3D até estas duas falhas estarem corrigidas e provadas.
+
+###1. As duas falhas em aberto e a correção
+| Falha (auditoria) | Causa raiz | Correção | Prova (teste adversarial) |
+|---|---|---|---|
+| **A · Void protegido não era verdadeiramente protegido** | `protectedVoidRule` recompensava TODOS os candidatos em voidContext (+4 até aos preenchimentos); `proposeFill` nunca consultava `region.protectedVoid`; o teste só passava `voidContext:true` numa região normal | `protectedVoidRule` VIOLA qualquer `candidateMaterial` em voidContext (só `keep_open` ganha +4); `proposeFill` força `voidContext = options.voidContext \|\| region.protectedVoid === true` (a proteção não se esquece por omissão) | `wb20-03.test.ts` · "void protegido": região **`protectedVoid:true` real** → `fill_grass` viola `protected_void_stays_open`, **`keep_open` é a melhor alternativa mesmo sem `voidContext`**; tentativa de forçar candidatos só de preenchimento → `NO_COHERENT_ALTERNATIVE` (CONFLITO), nada é preenchido |
+| **B · Cascata de materiais não adaptava nada** | `stateSignature` só servia create/remove; `assignMaterial` mantinha o `computeImpact` de1-salto — marcar "afetada" sem mudar composição | `assignMaterial` com **BFS de ADAPTAÇÕES**: cada região atingida é reavaliada pela co-autoria (candidatos sólidos, água só por edição), **mudança real quando o ótimo difere do atual**, empate→mantém (estabilidade), cadeia PARA onde não muda / região bloqueada; `OperationReport.adapted[]` lista só mudanças reais; `propagationStoppedAt` = paragens clássicas + vizinhos de avaliação sem mudança | `wb20-03.test.ts` · "cadeia A→B→C": A,B,C,D relva → A=água → **`adapted = [B,C]`**, B=sand, C=dirt, **D avaliada e mantida (grass)**, seed intacto, `explain` contém "parou"; rebuild determinístico idêntico; cenário `chain` (novo) + `wb20-09-material-chain.png` |
+
+###2. Observações da auditoria (4a/4b) + doc
+- **4a** · `validateSemantics()` passou a iterar o DCEL: região criada direto no `topology` sem material lógico → `região DCEL sem material lógico` (teste adversarial com bypass deliberado; `validateTopology()` continua `valid` — separação explícita).
+- **4b** · **Limitação documentada:** `space_available` avalia altura num modelo3D simplificado, mas o DCEL valida a projeção **2D** — a recusa é conservadora e não prova que a ligação3D está resolvida; ligação espacial verdadeira3D = Front B (malha), fora do escopo até autorização.
+- **Doc** · menção "14 testes" do §3 era erro: round1 = **8** (total44 =17+19+8); com round2 = **11** (total **47** =17+19+11). Corrigido acima.
+- **D4 (suite existente)** · atualizado, NÃO enfraquecido: a cascata adapta B dirt→sand e repara a fronteira (nova asserção); o sensor continua a provar violações com um par criado diretamente (criação não cascata) → relva|água ilegal mantém-se explicado.
+- **Cenário `conflict`** · narrativa pós-adaptação: sensor B|C agora OK *porque* B foi adaptada (dirt→sand); o preenchimento continua rejeitado (`NO_COHERENT_ALTERNATIVE`).
+
+###3. Gates round2 (sem CI no repo — outputs re-executados)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **47/47** (wb20.test17 + connection.test19 + wb20-03.test11),3 ficheiros
+- `npm run test` → **212/213,20 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **995 ms, exit0**
+- Execução real: dev :3001 + Chromium headless → **10 ficheiros** em `evidence/` (01–09 + `wb20-run-normal.json`); `wb20-09-material-chain.png` é novo. Conteúdo dos PNGs verificado por amostragem de pixels (botão de cenário ativo) — o `read_file` deste ambiente já serviu imagens trocadas; prova por px.
+
+###4. Estado final
+As2 falhas principais estão corrigidas e provadas por testes que tentam enganar o sistema;4a corrigido;4b documentado; contagens corrigidas; gates re-executados e mostrados. **Editor e malha3D continuam NÃO avançados** (aguardam nova direção do proprietário).
