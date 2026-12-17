@@ -726,3 +726,65 @@ describe('R3.19 · Vazio proposal-only → confirmação → plano terrestre (Ro
     expect(k.validate().valid).toBe(true);
   });
 });
+
+describe('R3.20 · Imutabilidade PROFUNDA das alternativas (Round 3.2.1)', () => {
+  it('arrays internos congelados: adulteração não muda o snapshot nem a decisão', () => {
+    const k = new WorldKernel({ seed: 525 });
+    const v = k.createRegion({
+      ring: QUAD(0, 0, 4, 4),
+      occupancy: { kind: 'void', intent: 'reserved', fillPolicy: 'proposal-only' },
+    });
+    const p = k.proposeFill(v.affected[0]);
+    expect(p.proposal).toBeDefined();
+    const alt = p.proposal!.alternatives.find((a) => a.id === 'fill_sand');
+    expect(alt).toBeDefined();
+
+    // a decisão DEVOLVIDA é o mesmo snapshot congelado da proposta
+    const returned = p.alternatives.find((a) => a.id === 'fill_sand');
+    expect(returned).toBe(alt);
+
+    // profundidade: objeto exterior + os3 arrays internos, todos congelados
+    expect(Object.isFrozen(alt)).toBe(true);
+    expect(Object.isFrozen(p.proposal!.alternatives)).toBe(true);
+    expect(Object.isFrozen(alt!.hardViolations)).toBe(true);
+    expect(Object.isFrozen(alt!.satisfiedRules)).toBe(true);
+    expect(Object.isFrozen(alt!.violatedRules)).toBe(true);
+
+    const hvBefore = [...alt!.hardViolations];
+    const srBefore = [...alt!.satisfiedRules];
+    const vrBefore = [...alt!.violatedRules];
+
+    // tentativa de adulteração dos arrays internos (strict mode lança;
+    // capturamos para provar que em qualquer caso nada muda)
+    try {
+      (alt!.hardViolations as unknown as string[]).push('FORJADO');
+    } catch {
+      /* congelado */
+    }
+    try {
+      (alt!.satisfiedRules as unknown as string[]).splice(0, 1, 'FORJADO');
+    } catch {
+      /* congelado */
+    }
+    try {
+      (p.proposal!.alternatives as unknown[]).length = 0;
+    } catch {
+      /* congelado */
+    }
+
+    expect(alt!.hardViolations).toEqual(hvBefore);
+    expect(alt!.satisfiedRules).toEqual(srBefore);
+    expect(alt!.violatedRules).toEqual(vrBefore);
+    expect(p.proposal!.alternatives.find((a) => a.id === 'fill_sand')).toBe(alt);
+    expect(p.proposal!.alternatives.length).toBeGreaterThan(1);
+
+    // e a proposta continua a FUNCIONAR após a adulteração falhada
+    const conf = k.confirmFillProposal({
+      proposalId: p.proposal!.id,
+      alternativeId: 'fill_sand',
+    });
+    expect(conf.ok).toBe(true);
+    expect(k.getLogical(v.affected[0])?.material).toBe('sand');
+    expect(k.validate().valid).toBe(true);
+  });
+});
