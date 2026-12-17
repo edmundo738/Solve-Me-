@@ -48,3 +48,16 @@ Estados: `aberta` · `respondida` · `implementada` · `substituída`.
 - **Problema:** o item "screenshot real da aplicação em execução" exige correr na app real sem misturar UI nova no editor.
 - **Decisão:** gate por query param — `/?wb20=1[&scenario=…]` devolve `<Wb20Viewer/>`; sem o parâmetro, o jogo é byte-a-byte o mesmo (`GameApp` intacto). Zero dependências do viewer para o editor.
 - **Afetados:** `src/App.tsx`, `tools/capture-wb20.mjs`.
+---
+
+## Q-003 · Escopo espacial de um Generation Slot
+
+- **Data:** 2026-12-17 · **Estado:** `em aberto` · **Sistema:** topologia / composição / WFC
+- **Contexto:** TownBuilder e MesoGen separam o espaço-base dos slots onde o solver escolhe módulos. No WB20, o DCEL continua a ser a fonte de verdade e um asset pode ocupar mais do que uma região. Ainda não foi decidido se cada slot de geração deve ficar contido numa só região ou se um slot pode representar uma composição multi-região.
+- **Alternativas:**  
+  (A) um slot por região DCEL; subdivisões internas continuam pertencentes a essa região.  
+  (B) slots podem atravessar várias regiões quando um módulo/asset ocupa uma composição maior.  
+  (C) híbrido: ambos, com propriedade lógica explícita de cada região abrangida.
+- **Recomendação técnica (não é decisão):** C — permitir slots locais e multi-região, com `ownerRegionIds` explícito, sem fundir regiões DCEL, apropriar-se de vazio protegido ou transferir autoridade. A geometria visual que ultrapassa fronteiras continua sem alterar a ocupação lógica.
+- **Pergunta ao proprietário:** o World Builder deve permitir slots que atravessem várias regiões DCEL quando um único asset precisa de uma composição maior, mantendo a propriedade lógica individual das regiões?
+- **Regra:** não repetir esta pergunta até existir resposta ou nova evidência que altere materialmente o problema.
