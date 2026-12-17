@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { WorldKernel } from './WorldKernel';
 import { buildTopSurface, topSurfaceBuilder } from './topSurfaceBuilder';
-import { triangulatePolygonWithHoles } from './triangulation';
+import { triangulatePolygonWithHoles, type TriangulationResult } from './triangulation';
 import type { PlatformPlan, Vec2XZ } from './contracts';
 
 /* ───────────────────────── utilitários de prova ───────────────────────── */
@@ -93,7 +93,7 @@ function distToRing(p: Vec2XZ, ring: readonly Vec2XZ[]): number {
 }
 
 /** Recorte Sutherland–Hodgman de um triângulo por um furo CONVEXO (CCW). */
-function triangleHoleOverlapArea(t: Vec2XZ[], holeCCW: Vec2XZ[]): number {
+function convexOverlapArea(t: Vec2XZ[], holeCCW: Vec2XZ[]): number {
   let polyPts: Vec2XZ[] = [...t];
   const cross = (o: Vec2XZ, a: Vec2XZ, b: Vec2XZ) =>
     (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
@@ -184,6 +184,104 @@ function assertSurfaceBattery(
       }
     }
   }
+
+  //5. NENHUMA sobreposição entre triângulos (par-a-par, tolerância float32)
+  let pairOverlap = 0;
+  for (let i = 0; i < tris.length; i++) {
+    for (let j = i + 1; j < tris.length; j++) {
+      pairOverlap += convexOverlapArea(tris[i], ensureCCW(tris[j]));
+    }
+  }
+  expect(pairOverlap, 'sobreposição par-a-par da malha').toBeLessThan(1e-3);
+}
+
+/* ─────────────── bateria unitária partilhada (Round 4.1.1) ─────────────── */
+
+function ensureCCW(ring: readonly Vec2XZ[]): Vec2XZ[] {
+  return signedArea2(ring) > 0 ? [...ring] : [...ring].reverse();
+}
+
+/**
+ * Critérios de aceitação (unitário, float64): Σ áreas == líquida, zero
+ * degenerados, ZERO sobreposição par-a-par, intersecção-de-área nula com
+ * furos e vértices nunca estrito-interior de um furo.
+ */
+function assertUnitTriangulation(
+  r: TriangulationResult,
+  expectedArea: number,
+  holes: readonly Vec2XZ[][],
+  nome: string,
+): void {
+  if (!r.ok) throw new Error(`${nome}: ${r.reason} — ${r.explain}`);
+  expect(r.indices.length % 3, nome).toBe(0);
+  expect(r.indices.length / 3, nome).toBeGreaterThanOrEqual(1);
+
+  const tris: Vec2XZ[][] = [];
+  for (let t = 0; t + 2 < r.indices.length; t += 3) {
+    const a = r.vertices[r.indices[t]];
+    const b = r.vertices[r.indices[t + 1]];
+    const c = r.vertices[r.indices[t + 2]];
+    expect(triArea(a, b, c), `${nome} — triângulo degenerado`).toBeGreaterThan(1e-9);
+    tris.push([a, b, c]);
+  }
+  const total = tris.reduce((s, [a, b, c]) => s + triArea(a, b, c), 0);
+  expect(total, `${nome} — Σ das áreas`).toBeCloseTo(expectedArea, 6);
+
+  // NENHUMA sobreposição entre triângulos (par-a-par, recorte A∩B)
+  let overlap = 0;
+  for (let i = 0; i < tris.length; i++) {
+    for (let j = i + 1; j < tris.length; j++) {
+      overlap += convexOverlapArea(tris[i], ensureCCW(tris[j]));
+    }
+  }
+  expect(overlap, `${nome} — sobreposição par-a-par`).toBeLessThan(1e-6);
+
+  // furos: intersecção de ÁREA nula + vértices nunca estrito-interior
+  for (const hole of holes) {
+    const holeCCW = ensureCCW(hole);
+    let holeOverlap = 0;
+    for (const tri of tris) holeOverlap += convexOverlapArea(tri, holeCCW);
+    expect(holeOverlap, `${nome} — ∩ furo`).toBeLessThan(1e-6);
+    for (const tri of tris) {
+      for (const p of tri) {
+        expect(relation(p, hole) !== 'in', `${nome} — vértice no interior do furo`).toBe(true);
+      }
+    }
+  }
+}
+
+function expectDeterministic(
+  outer: readonly Vec2XZ[],
+  holes: readonly Vec2XZ[][],
+  nome: string,
+): void {
+  const a = triangulatePolygonWithHoles(outer, holes);
+  const b = triangulatePolygonWithHoles(outer, holes);
+  if (!a.ok) throw new Error(`${nome}: ${a.reason} — ${a.explain}`);
+  if (!b.ok) throw new Error(`${nome}: ${b.reason} — ${b.explain}`);
+  expect(b.vertices, `${nome} — vértices`).toEqual(a.vertices);
+  expect(b.indices, `${nome} — índices`).toEqual(a.indices);
+}
+
+/** Plano mínimo à mão para provar o lanço explícito do builder. */
+function fakePlan(outer: Vec2XZ[], holes: Vec2XZ[][]): PlatformPlan {
+  return {
+    regionId: 'reg_fake',
+    layer: 0,
+    elevation: { baseY: 0, topY: 1 },
+    material: 'grass',
+    shapeKind: 'quad',
+    outline: outer,
+    outerRing: outer,
+    holes,
+    areaSqMeters: 0,
+    centroid: { x: 0, z: 0 },
+    equivalentSideMeters: 1,
+    vertexCount: outer.length,
+    strata: [],
+    overhangMeters: 0.35,
+    silhouetteSeed: 0,
+  };
 }
 
 /* ─────────────────────────── formas de prova ─────────────────────────── */
@@ -230,28 +328,11 @@ const UNIT_SHAPES: { nome: string; outer: Vec2XZ[]; holes: Vec2XZ[][]; area: num
 ];
 
 describe('R4.1 · Triangulação própria das5 formas (unitário)', () => {
-  it('área exata, sem degenerados e determinístico em cada forma', () => {
+  it('área exata, sem degenerados, sem sobreposição e determinístico', () => {
     for (const shape of UNIT_SHAPES) {
-      const r1 = triangulatePolygonWithHoles(shape.outer, shape.holes);
-      expect(r1.indices.length % 3, shape.nome).toBe(0);
-      expect(r1.indices.length / 3, shape.nome).toBeGreaterThanOrEqual(1); // triângulo = n−2 =1
-
-      const areas: number[] = [];
-      for (let t = 0; t + 2 < r1.indices.length; t += 3) {
-        const a = r1.vertices[r1.indices[t]];
-        const b = r1.vertices[r1.indices[t + 1]];
-        const c = r1.vertices[r1.indices[t + 2]];
-        const area = triArea(a, b, c);
-        expect(area, `${shape.nome} — triângulo degenerado`).toBeGreaterThan(1e-9);
-        areas.push(area);
-      }
-      const total = areas.reduce((s, a) => s + a, 0);
-      expect(total, `${shape.nome} — soma das áreas`).toBeCloseTo(shape.area, 6);
-
-      // determinismo: segunda execução idêntica
-      const r2 = triangulatePolygonWithHoles(shape.outer, shape.holes);
-      expect(r2.vertices).toEqual(r1.vertices);
-      expect(r2.indices).toEqual(r1.indices);
+      const r = triangulatePolygonWithHoles(shape.outer, shape.holes);
+      assertUnitTriangulation(r, shape.area, shape.holes, shape.nome);
+      expectDeterministic(shape.outer, shape.holes, shape.nome);
     }
   });
 });
@@ -262,18 +343,8 @@ describe('R4.2 · Côncavo: o centroide NÃO é oráculo (Round 4)', () => {
     expect(relation(cent, C_SHAPE)).toBe('out'); // dentro da escavação
 
     const r = triangulatePolygonWithHoles(C_SHAPE, []);
-    const total = r.indices.reduce((s, _, i) => {
-      if (i % 3 !== 0) return s;
-      return (
-        s +
-        triArea(
-          r.vertices[r.indices[i]],
-          r.vertices[r.indices[i + 1]],
-          r.vertices[r.indices[i + 2]],
-        )
-      );
-    }, 0);
-    expect(total).toBeCloseTo(Math.abs(signedArea2(C_SHAPE)) / 2, 6);
+    assertUnitTriangulation(r, Math.abs(signedArea2(C_SHAPE)) / 2, [], 'C côncavo');
+    if (!r.ok) return;
     // e nenhum vértice caiu fora do C
     for (const v of r.vertices) expect(relation(v, C_SHAPE) !== 'out').toBe(true);
   });
@@ -282,22 +353,9 @@ describe('R4.2 · Côncavo: o centroide NÃO é oráculo (Round 4)', () => {
 describe('R4.3 · Furos: intersecção de ÁREA com o furo é nula (Round 4)', () => {
   it('donut — Σ área(triângulos ∩ furo) ≈ 0, Σ triângulos = área líquida', () => {
     const r = triangulatePolygonWithHoles(DONUT_OUTER, [DONUT_HOLE]);
-    const holeCCW =
-      signedArea2(DONUT_HOLE) > 0 ? [...DONUT_HOLE] : [...DONUT_HOLE].reverse();
-
-    let overlap = 0;
-    let total = 0;
-    for (let t = 0; t + 2 < r.indices.length; t += 3) {
-      const tri = [
-        r.vertices[r.indices[t]],
-        r.vertices[r.indices[t + 1]],
-        r.vertices[r.indices[t + 2]],
-      ];
-      total += triArea(tri[0], tri[1], tri[2]);
-      overlap += triangleHoleOverlapArea(tri, holeCCW);
-    }
-    expect(overlap).toBeLessThan(1e-6); // a ÁREA TODA do furo está livre
-    expect(total).toBeCloseTo(100 - 16, 6); // exterior − furo =84
+    // bateria completa (inclui ∩ furo por recorte, vértices e sobreposição)
+    assertUnitTriangulation(r, 100 - 16, [DONUT_HOLE], 'donut');
+    if (!r.ok) return;
     // vértices do furo podem aparecer (pontes), mas nunca no interior
     for (const v of r.vertices) expect(relation(v, DONUT_HOLE) !== 'in').toBe(true);
   });
@@ -365,7 +423,216 @@ describe('R4.5 · Contrato e instância do sub-construtor', () => {
     // intersecção de área com o furo também na malha real
     const holeCCW = signedArea2(DONUT_HOLE) > 0 ? [...DONUT_HOLE] : [...DONUT_HOLE].reverse();
     let overlap = 0;
-    for (const tri of meshTriangles(mesh)) overlap += triangleHoleOverlapArea(tri, holeCCW);
+    for (const tri of meshTriangles(mesh)) overlap += convexOverlapArea(tri, holeCCW);
     expect(overlap).toBeLessThan(1e-3); // tolerância float32
+  });
+});
+
+/* ─────────── Round 4.1.1 — variedade geométrica e falhas explícitas ─────────── */
+
+/** Convexo ASSIMÉTRICO: lados e ângulos todos diferentes. */
+const CONVEXO_ASSIMETRICO: Vec2XZ[] = [
+  { x: 0, z: 0 },
+  { x: 7, z: 0 },
+  { x: 9, z: 3 },
+  { x: 2, z: 5 },
+];
+/** Côncavo irregular com DUAS reentrâncias (U com poste central). */
+const MULTI_REENTRANCIA: Vec2XZ[] = [
+  { x: 0, z: 0 },
+  { x: 9, z: 0 },
+  { x: 9, z: 7 },
+  { x: 6, z: 7 },
+  { x: 6, z: 4 },
+  { x: 3, z: 4 },
+  { x: 3, z: 7 },
+  { x: 0, z: 7 },
+];
+/** Furo DESLOCADO para o canto (não centrado). */
+const DESLOCADO_OUTER: Vec2XZ[] = [
+  { x: 0, z: 0 },
+  { x: 12, z: 0 },
+  { x: 12, z: 8 },
+  { x: 0, z: 8 },
+];
+const DESLOCADO_HOLE: Vec2XZ[] = [
+  { x: 1, z: 1 },
+  { x: 4, z: 1 },
+  { x: 4, z: 4 },
+  { x: 1, z: 4 },
+];
+/** DOIS furos válidos (não se cruzam, ambos dentro). */
+const DOIS_FUROS_OUTER: Vec2XZ[] = [
+  { x: 0, z: 0 },
+  { x: 16, z: 0 },
+  { x: 16, z: 10 },
+  { x: 0, z: 10 },
+];
+const FURO_A: Vec2XZ[] = [
+  { x: 2, z: 2 },
+  { x: 5, z: 2 },
+  { x: 5, z: 5 },
+  { x: 2, z: 5 },
+];
+const FURO_B: Vec2XZ[] = [
+  { x: 9, z: 4 },
+  { x: 13, z: 4 },
+  { x: 13, z: 8 },
+  { x: 9, z: 8 },
+];
+
+describe('R4.6 · Formas irregulares adversariais (Round 4.1.1)', () => {
+  it('convexo assimétrico, multi-reentrância, furo deslocado e2 furos', () => {
+    const cases: {
+      nome: string;
+      outer: Vec2XZ[];
+      holes: Vec2XZ[][];
+      area: number;
+    }[] = [
+      { nome: 'convexo assimétrico', outer: CONVEXO_ASSIMETRICO, holes: [], area: 30 },
+      { nome: 'multi-reentrância (U+poste)', outer: MULTI_REENTRANCIA, holes: [], area: 54 },
+      { nome: 'furo deslocado (canto)', outer: DESLOCADO_OUTER, holes: [DESLOCADO_HOLE], area: 96 - 9 },
+      { nome: 'dois furos', outer: DOIS_FUROS_OUTER, holes: [FURO_A, FURO_B], area: 160 - 9 - 16 },
+    ];
+    for (const c of cases) {
+      const r = triangulatePolygonWithHoles(c.outer, c.holes);
+      assertUnitTriangulation(r, c.area, c.holes, c.nome);
+      expectDeterministic(c.outer, c.holes, c.nome);
+    }
+  });
+});
+
+describe('R4.7 · Orientações de entrada invertidas (Round 4.1.1)', () => {
+  it('exterior e furos revertidos dão a mesma área e são determinísticos', () => {
+    const revMulti = [...MULTI_REENTRANCIA].reverse();
+    assertUnitTriangulation(
+      triangulatePolygonWithHoles(revMulti, []),
+      54,
+      [],
+      'reverso multi-reentrância',
+    );
+    expectDeterministic(revMulti, [], 'reverso multi-reentrância');
+
+    const revOuter = [...DOIS_FUROS_OUTER].reverse();
+    const revA = [...FURO_A].reverse();
+    const revB = [...FURO_B].reverse();
+    assertUnitTriangulation(
+      triangulatePolygonWithHoles(revOuter, [revA, revB]),
+      135,
+      [revA, revB],
+      'reverso dois furos',
+    );
+    expectDeterministic(revOuter, [revA, revB], 'reverso dois furos');
+
+    // (o donut do R4.3 já nasce com exterior CW — convenção invertida vs QUAD)
+    assertUnitTriangulation(
+      triangulatePolygonWithHoles([...DONUT_OUTER].reverse(), [[...DONUT_HOLE].reverse()]),
+      84,
+      [[...DONUT_HOLE].reverse()],
+      'donut totalmente revertido',
+    );
+  });
+});
+
+describe('R4.8 · Falhas explícitas para geometrias não suportadas (Round 4.1.1)', () => {
+  it('input degenerado → INVALID_INPUT preservando a geometria original', () => {
+    const tooFew: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 1, z: 1 },
+    ];
+    const r1 = triangulatePolygonWithHoles(tooFew, []);
+    expect(r1.ok).toBe(false);
+    if (r1.ok) return;
+    expect(r1.reason).toBe('INVALID_INPUT');
+    expect(r1.indices).toEqual([]);
+    expect(r1.vertices).toEqual(tooFew); // geometria ORIGINAL intacta
+
+    const collinear: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 1, z: 0 },
+      { x: 2, z: 0 },
+    ];
+    const r2 = triangulatePolygonWithHoles(collinear, []);
+    expect(r2.ok).toBe(false);
+    if (!r2.ok) expect(r2.reason).toBe('INVALID_INPUT');
+
+    // bowtie: áreas se cancelam → área nula → rejeitado na validação
+    const bowtie: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 2, z: 2 },
+      { x: 2, z: 0 },
+      { x: 0, z: 2 },
+    ];
+    const r3 = triangulatePolygonWithHoles(bowtie, []);
+    expect(r3.ok).toBe(false);
+    if (!r3.ok) expect(r3.reason).toBe('INVALID_INPUT');
+
+    // furo a CRUZAR o exterior → rejeitado antes de qualquer ponte
+    const crossingHole: Vec2XZ[] = [
+      { x: 5, z: 5 },
+      { x: 8, z: 5 },
+      { x: 8, z: 8 },
+      { x: 5, z: 8 },
+    ];
+    const r4 = triangulatePolygonWithHoles(
+      [
+        { x: 0, z: 0 },
+        { x: 6, z: 0 },
+        { x: 6, z: 6 },
+        { x: 0, z: 6 },
+      ],
+      [crossingHole],
+    );
+    expect(r4.ok).toBe(false);
+    if (!r4.ok) {
+      expect(r4.reason).toBe('INVALID_INPUT');
+      expect(r4.explain).toContain('cruza');
+    }
+  });
+
+  it('furo FORA do exterior → BRIDGE_NOT_FOUND — nunca preenchido em silêncio', () => {
+    const outer: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 4, z: 0 },
+      { x: 4, z: 4 },
+      { x: 0, z: 4 },
+    ];
+    const holeOutside: Vec2XZ[] = [
+      { x: 10, z: 1 },
+      { x: 13, z: 1 },
+      { x: 13, z: 4 },
+      { x: 10, z: 4 },
+    ];
+    const r = triangulatePolygonWithHoles(outer, [holeOutside]);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toBe('BRIDGE_NOT_FOUND');
+    expect(r.explain).toContain('furo');
+    expect(r.indices).toEqual([]); // NENHUM triângulo — nada foi preenchido
+    expect(r.vertices).toEqual(outer); // geometria original preservada
+  });
+
+  it('TopSurfaceBuilder lança erro identificável em vez de malha mentirosa', () => {
+    const outer: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 4, z: 0 },
+      { x: 4, z: 4 },
+      { x: 0, z: 4 },
+    ];
+    const holeOutside: Vec2XZ[] = [
+      { x: 10, z: 1 },
+      { x: 13, z: 1 },
+      { x: 13, z: 4 },
+      { x: 10, z: 4 },
+    ];
+    expect(() => buildTopSurface(fakePlan(outer, [holeOutside]))).toThrow(
+      /BRIDGE_NOT_FOUND/,
+    );
+    // e input degenerado também lança (INVALID_INPUT)
+    expect(() =>
+      buildTopSurface(
+        fakePlan([{ x: 0, z: 0 }, { x: 1, z: 0 }], []),
+      ),
+    ).toThrow(/INVALID_INPUT/);
   });
 });
