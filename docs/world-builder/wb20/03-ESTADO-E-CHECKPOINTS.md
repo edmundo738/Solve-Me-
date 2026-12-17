@@ -382,3 +382,47 @@ As3 brechas + os6 bypasses adicionais estão fechados e provados; ocupação/aut
 
 ###5. Estado final Round 3.1
 As3 lacunas fechadas com testes R3.11–R3.16; ciclo proposal-only completo (propor→escolher→reavaliar→confirmar transacionalmente); `PlatformPlan` pronto para construção independente; contrato do `PlatformMeshBuilder` fixado. **Round 4 (malha), editor, WFC e slots continuam NÃO iniciados** — aguardam aprovação desta ronda.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 3.2 — Fecho das últimas brechas (pós-revisão)
+
+**Data:** 2026-12-12 · **Base:** revisão do dono sobre `97b92d9` (preparação aceite; malha NÃO autorizada). Três pontos corrigidos + duas questões documentadas.
+
+###A. Ciclo de vida de `FillProposal` (falha 1 — reutilização)
+- **Snapshots independentes e imutáveis**: `proposeFill` guarda duas cópias CONGELADAS — os candidatos de INPUT (com `material`, fonte da reavaliação) e as alternativas de RESULTADO (vista do designer) — mais a **ocupação INICIAL do alvo** (`initialOccupancy`). Adulterar o array original depois da proposta não afeta o guardado (objetos e array com `Object.freeze`).
+- **Verificação do alvo na confirmação**: `sameOccupancy(atual, inicial)` — se a ocupação do alvo mudou por fora → `PROPOSAL_STALE` (o `worldVersion` continua só diagnóstico; a prova é o estado REAL, doutrina Q-002).
+- **Consumo após confirmação bem-sucedida**: `KEPT_OPEN`, `NO_OP` e commit transacional de sucesso apagam a proposta e acrescentam o id a `consumedProposals`; falhas (stale/locked/void/conflicto) NÃO consomem — pode repetir-se a correção.
+- **Reutilização bloqueada**: id já consumido → **`PROPOSAL_ALREADY_CONSUMED`** (distinto de `NO_PROPOSAL`, que é id nunca existente).
+- **Provas**: **R3.17a** confirmar `fill_sand` → reutilizar o mesmo id com `fill_stone` → `PROPOSAL_ALREADY_CONSUMED`, snapshot e `worldVersion` idênticos, sem mutação · **R3.17b** adulteração externa (push + alteração de label) não muda o snapshot congelado; confirmação segue a usar `fill_sand` guardado.
+
+###B. Coerência do material no `PlatformPlan` (falha 2)
+- `WorldKernel.planPlatform` passa **`materialOf(regionId)`** (ocupação LÓGICA ATUAL) explicitamente; sem ocupação sólida → **`REGION_NOT_SOLID`**; região inexistente → **`REGION_NOT_FOUND`** (literais — narrowing tipado via `PlanPlatformFailure`).
+- `PlatformPlan` ganhou o campo **`material`** — o plano deixa de depender de `semanticFamily` (que pode ficar desatualizado após `assignMaterial`/confirmação; continua registrado como espelho, mas NÃO é fonte do plano).
+- `planPlatform()` (função): sem `options.material` e família não-sólida → **`REGION_NOT_SOLID`** — **o fallback silencioso `'grass'` para vazio foi REMOVIDO**.
+- **Provas**: **R3.18** relva → `assignMaterial(sand)` → plano com `material:'sand'` + estratos de areia (a família podecontinuar 'grass' — o plano ignora-a) · **R3.19** vazio proposal-only → `REGION_NOT_SOLID` (e `nao-existe` → `REGION_NOT_FOUND`) → confirmar `fill_sand` → plano com areia.
+
+###C. Contrato de colisão (fragilidade de contrato)
+- **`CollisionSource = Pick<PlatformPlan, 'regionId'|'layer'|'elevation'|'outerRing'|'holes'>`** — o `CollisionProxyBuilder` já NÃO RECEBE `overhangMeters`, `strata`, `centroid` nem mais nada que possa expandir a colisão: o TIPO impõe a separação (antes só o comentário).
+
+###D. Semântica vertical (documentada — sem alterar valores)
+- Duas grandezas **independentes**: (1) **colisão** = `elevation{baseY,topY}` × footprint (com furos); (2) **profundidade visual dos estratos** = `Σ strata[].thicknessMeters` (grass 4.0 / dirt 3.6 / sand 3.6 / stone 3.0) desenhada para baixo de `topY`, podendo exceder `topY−baseY` (pilha padrão 0→1) — bandas abaixo de `baseY` são **apenas visuais** (underside sem colisão). Recomendação: manter as duas grandezas separadas (ilha com base rochosa profunda sem colisão artificial). Documentado em `meshContracts.ts`.
+
+###E. Critério de furos (fortalecido)
+- Critério de aprovação da Round 4: **Σ área(triângulos ∩ furos) = 0 (ε)** — a ÁREA TODA do furo tem de estar livre (centro livre é insuficiente) e a soma dos triângulos = área LÍQUIDA.
+
+###F. Gates Round 3.2 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **72/72** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test24), 4 ficheiros
+- `npm run test` → **237/238, 21 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **994 ms, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+- Testes R3.1–R3.19 existentes NÃO enfraquecidos.
+
+###G. Limitações desta ronda
+- `consumedProposals` cresce com o uso (junto com as propostas em aberto) — ciclo de vida/expiração é decisão futura.
+- `semanticFamily` continua a poder ficar desatualizado por desenho (é espelho legado) — o plano e a confirmação já não dependem dele; migrar/remover é decisão de ronda futura.
+- A reavaliação usa os candidatos CONGELADOS da proposta (contexto original) — se o designer quiser avaliar novos candidatos, cria-se UMA NOVA proposta (ciclo explícito).
+
+###H. Estado final Round 3.2
+Reutilização de propostas bloqueada e provada; plano coerente com a ocupação atual; contrato de colisão imposto pelo tipo; semântica vertical e critério de furos documentados. **Round 4 (malha), editor, WFC e slots continuam NÃO iniciados** — aguardam a revisão desta entrega.
