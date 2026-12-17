@@ -20,10 +20,15 @@ import type { TopSurfaceBuilder, TopSurfaceData } from './meshContracts';
 import { triangulatePolygonWithHoles } from './triangulation';
 
 function buildTopSurfaceData(plan: PlatformPlan): TopSurfaceData {
-  const { vertices, indices: raw } = triangulatePolygonWithHoles(
-    plan.outerRing,
-    plan.holes,
-  );
+  const tri = triangulatePolygonWithHoles(plan.outerRing, plan.holes);
+  // Round 4.1.1: falha EXPLÍCITA — este construtor nunca preenche um furo
+  // em silêncio nem emite malha a partir de geometria não suportada.
+  if (!tri.ok) {
+    throw new Error(
+      `TopSurfaceBuilder: triangulação falhou (${tri.reason}) — ${tri.explain}`,
+    );
+  }
+  const { vertices, indices: raw } = tri;
 
   // UVs: mapeamento planar estável pelo bounding box do EXTERIOR
   let minX = Infinity;
