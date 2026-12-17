@@ -139,7 +139,7 @@ export interface CoAuthorInput {
 }
 
 export interface CoAuthorResult {
-  alternatives: Alternative[];
+  alternatives: readonly Alternative[];
   entropy: EntropyReport;
   /** false → nenhuma alternativa satisfez todas as regras de peso alto. */
   coherent: boolean;
@@ -313,7 +313,7 @@ export function proposeAlternatives(input: CoAuthorInput): CoAuthorResult {
  * a seleção é um erro explícito (nunca uma escolha silenciosa).
  */
 export function selectAlternative(
-  alternatives: Alternative[],
+  alternatives: readonly Alternative[],
   seed: number,
 ): Alternative {
   const eligible = alternatives.filter((a) => a.eligible);

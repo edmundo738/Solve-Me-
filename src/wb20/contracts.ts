@@ -282,13 +282,13 @@ export interface Alternative {
   probability: number;
   score: number;
   /** Round 3: violações de restrições OBRIGATÓRIAS (hard). */
-  hardViolations: string[];
+  hardViolations: readonly string[];
   /** false → viola pelo menos uma restrição obrigatória (nunca selecionável). */
   eligible: boolean;
   /** Score só das preferências (soft) — distinto do score total. */
   softScore: number;
-  satisfiedRules: string[];
-  violatedRules: string[];
+  satisfiedRules: readonly string[];
+  violatedRules: readonly string[];
 }
 
 /* ─────────────────────── RELATÓRIO DE OPERAÇÃO ─────────────────────── */
@@ -321,6 +321,6 @@ export interface OperationReport {
   provenance?: { before: number; after: number };
   entropyBefore?: EntropyReport;
   entropyAfter?: EntropyReport;
-  alternatives?: Alternative[];
+  alternatives?: readonly Alternative[];
   explain: string;
 }
