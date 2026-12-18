@@ -647,3 +647,72 @@ Ear Clipping intocado · `TriangulationResult` intocado · `PlatformPlan` intoca
 
 ###7. Estado final Round 4.1.3
 **Contactos topológicos fechados e demonstrados por testes** (não só documentados): qualquer contacto furo↔exterior é `INVALID_INPUT` com geometria original e sem triangulação parcial; as pontes continuam a funcionar (provas verdes). Aguarda revisão do dono antes da **Round 4.2 — exclusivamente paredes laterais**.
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.2 — CONSTRUÇÃO GEOMÉTRICA DAS PAREDES LATERAIS
+
+**Data:** 2026-12-12 · **Base:** `dc59f69` (4.1.3 revista/aprovada) · **Âmbito:** exclusivamente `SideWallBuilder`. A plataforma deixa de ser um desenho2D: passa a ter VOLUME lateral real — a primeira camada do sólido3D que servirá o World Builder.
+
+###1. Arquitetura implementada
+- **`src/wb20/sideWallBuilder.ts`** (NOVO): `SideWallBuilder.build(plan): SideWallData` — o contrato de `meshContracts.ts` deixou de ser só tipos. Geometria pura (positions/indices/uvs/normals + `ringCount`), zero dependência de engine.
+- **Algoritmo**: para cada segmento A→B de CADA anel (`outerRing` + cada furo) →4 vértices (A/B a `topY`, A/B a `baseY`) +2 triângulos. O número, posição e orientação dos segmentos resultam dos anéis reais — nunca caixa, nunca bounding box, nunca parede única, furos nunca preenchidos. Cada anel produz a sua própria sequência de paredes.
+- **Consumidores**: nenhum existia (só o tipo `PlatformMeshResult.sides`) — zero impacto em sistemas anteriores.
+- **Separador de visualização**: `src/Wb20MeshPreview.tsx` + gate em `App.tsx` (`?wb20=1&mesh=<shape>`) — cena three.js construída com os construtores REAIS (`buildTopSurface` + `buildSideWalls`), materiais `FrontSide` (winding invertido seria visível em vez de escondido). O visualizador de topologia2D (`?wb20=1&scenario=…`) ficou intacto.
+
+###2. Decisões geométricas (as críticas)
+| Decisão | Regra |
+|---|---|
+| **Orientação/DCEL** | Normais para FORA do sólido: exterior → ar, furo → vazio. Regra unificada: **material à direita do percurso** (convenção DCEL: exterior CW / furo CCW). Anéis chegam com orientações variadas → `materialRight` é calculado por PAPEL do anel × área assinada e o **winding + normal viram juntos na EMISSÃO** — o `PlatformPlan` original nunca é modificado. |
+| **Winding** | `materialRight` → triângulos `(B_topo, A_topo, A_base)`/`(B_topo, A_base, B_base)` (normal = esquerda do percurso); caso contrário, invertido. Provado por sonda: `m − ε·n` = material, `m + ε·n` = fora do sólido, em TODAS as faces. |
+| **Cantos** | Segmentos retos, sem suavização, sem curvas inventadas. Normal PLANA por segmento (canto duro); os vértices de canto partilham posição EXATA entre segmentos contíguos (float32 idêntico) → continuidade sem fendas. |
+| **UVs** | `u` = comprimento acumulado em metros desde o início do anel (contínuo canto a canto; costura só no fecho), `v` =0 na base e `topY−baseY` no topo (escala métrica). Finitas e determinísticas. |
+| **Estrutura** | Dois passes (contagem → alocação única → emissão), determinística. Segmento de comprimento ~0 (duplicado consecutivo) não é segmento — ignorado e documentado. |
+| **Falhas** | Entrada estruturalmente impossível → **throw explícito** (exterior/furo <3 vértices, coordenada não finita, área nula, `topY ≤ baseY`) — nunca malha parcial em silêncio. |
+
+###3. Testes — R4.11 (`src/wb20/sideWall.test.ts`,11 its) — OS12 CRITÉRIOS DO DONO
+`verify()` prova em CADA caso válido: (1) finitude total · (2)(3) y ∈ {topY, baseY} · (4) sem triângulos degenerados (>1e-9) · (5) normal armazenada ≈ normal do winding (dot>0.999) · (6) **sonda de material** por face (inward=sólido, outward=ar/vazio) · (7) `ringCount = 1 + furos` · (8) **cobertura total**: multiconjunto de arestas de topo == arestas de TODOS os anéis (sem omissões nem duplicações) + grau2 em cada canto (fecho contínuo) · (9) determinismo byte-a-byte (2 construções) · (10) plano NÃO alterado (`structuredClone`) · (11) buffers coerentes (ranges, tamanhos, índices) · (12) UVs: Δu == comprimento do segmento, v coerente.
+
+| Bloco | Casos |
+|---|---|
+| **A básicas** | triângulo, quadrilátero assimétrico, pentágono irregular |
+| **B côncavas** | C, U, multi-reentrância |
+| **C furos** | central, deslocado, dois disjuntos, **orientações invertidas** (exterior/furo/ambos/donut revertido) + prova explícita: normal do furo aponta para o VÁZIO (+x), exterior para o AR (−x) |
+| **D verticais** | topY5, baseY−3, espessa fina0.75, furo+altura10.5 |
+| **E adversariais** | aresta0.02 vs6, canto agudo, reentrância profunda, duplicado consecutivo (defensivo), **inválidas → throw** (`mínimo 3`/`não finita`/`área nula`/`elevação inválida`), instância do contrato |
+| **R4.1–R4.10** | **preservados integralmente** — topSurface17/17 verdes |
+
+###4. Validação visual (REGISTA-SE SEPARADO do teste unitário)
+- **Executado**: `tools/capture-wb20-mesh.mjs` —5 cenários reais no dev :3001, CADA captura verificada por: `window.__wb20mesh` (contagens reais), **fração de pixels ≠ fundo medida no canvas WebGL** e0 `pageerror`.
+- **Resultados medidos**: irregular (top3/side10/ring1,21.2%) · côncava U (6/16/1,26.6%) · furo (8/16/2,27.0%) · multi-furos (14/24/3,22.2%) · alturas (4/16/2,12.1%) — os triângulos laterais =2×segmentos EXATOS em todos.
+- **Inspecionadas qualitativamente** (2 imagens abertas): furo com paredes internas visíveis, alturas distintas, sem faces em falta (`FrontSide`).
+- **NÃO executado**: medição em hardware Intel UHD620 (não alegada), testes manuais de interacção.
+
+###5. Gates Round 4.2 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **101/101** (connection19 + wb20.test18 + wb20-03.test11 + integrity25 + topSurface17 + **sideWall11**)
+- `npm run test` → **266/267,23 ficheiros** — falha única = `system3` baseline (**inalterada vs estado anterior266/267**)
+- `npm run build` → **1.09 s, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+- Capturas visuais: **5/5** com medição de pixels (§4)
+
+###6. Ficheiros alterados
+| Ficheiro | Estado |
+|---|---|
+| `src/wb20/sideWallBuilder.ts` | NOVO — construtor |
+| `src/wb20/sideWall.test.ts` | NOVO — R4.11 (11 its) |
+| `src/wb20/Wb20MeshPreview.tsx` | NOVO — preview3D (validação visual) |
+| `src/App.tsx` | gate `&mesh=` (3 linhas; `?wb20=1` sem `mesh` inalterado) |
+| `tools/capture-wb20-mesh.mjs` | NOVO — captura verificada |
+| `docs/.../evidence/wb20-10…14-mesh-*.png` | NOVO —5 capturas |
+| `docs/.../03-ESTADO-E-CHECKPOINTS.md` | este checkpoint |
+
+###7. Limitações desta Round
+- Sem overhang, estratos, underside, colisão, editor, WFC (Round4.3+ — NÃO antecipados).
+- O construtor NÃO valida topologia do plano (pertence à triangulação/validação já existente) — assume plano validado; valida apenas o estrutural impossível.
+- Normais planas por segmento (sem suavização de cantos — decisão); costura de `v` na origem do anel (convención UV).
+- Adaptador de rendering para BufferGeometry continua "futuro" — o preview usa os buffers diretamente como ferramenta de validação.
+- Escala: O(segmentos) tempo, memória proporcional — adequado a provas, sem otimizações de lote.
+
+###8. Estado final Round 4.2
+**A plataforma tem agora volume lateral correto**: paredes que seguem os contornos reais (convexos, côncavos, reentrâncias, furos, alturas variadas), orientação matematicamente provada, UVs contínuas, geometria determinística e separação geometria-visual/ocupação-lógica preservada (nenhum byte do `PlatformPlan` ou DCEL tocado). Aguarda revisão do proprietário. **Round4.3 (estratos) NÃO iniciada.**
