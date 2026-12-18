@@ -73,6 +73,13 @@ function buildSideWallData(plan: PlatformPlan): SideWallData {
   const baseY = elevation.baseY;
 
   // ── validação estrutural EXPLÍCITA (antes de qualquer buffer) ──
+  // Round 4.2.1: NaN/infinito NUNCA chega à geometria — `Infinity > x`
+  // é verdade, portanto a ordem importa: finitude ANTES da comparação.
+  if (!Number.isFinite(topY) || !Number.isFinite(baseY)) {
+    throw new Error(
+      `SideWallBuilder: elevação não finita (topY=${topY}, baseY=${baseY})`,
+    );
+  }
   if (!(topY > baseY)) {
     throw new Error(
       `SideWallBuilder: elevação inválida (topY=${topY} deve ser > baseY=${baseY})`,
