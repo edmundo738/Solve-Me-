@@ -958,3 +958,73 @@ polígonos escritos à mão. **Próximo passo (sequência do dono):
 Round4.5** — provavelmente colocação/ligação das formas geradas
 (candidato: ligação topológica entre plataformas geradas) — aguarda
 autorização.
+
+---
+
+## ROUND 4.5 — Adaptação inteligente (proximidade → conexão) · CONCLUÍDA
+
+> Dono (roteiro L16): *"Peças próximas → o sistema propõe/executa conexões
+> quando as regras indicarem; preserva bloqueios, vazios e decisões
+> explícitas do designer"* — comportamento predefinido inteligente, sem
+> autorização pendente por decisão técnica. **Executada, testada
+> (14 adversariais) e demonstrada visualmente** em `arena/fb6ce274-solve-me`.
+
+### API e semântica
+
+- `connectionIntent?: 'unknown'|'requested'|'forbidden'` na `RegionSpec`
+  (padrão `unknown` → comportamento atual, SEPARADAS; sem quebra de API).
+- `adaptNearbyConnections({scopeRegionId?, radiusMeters?=4})` no kernel:
+  pares ordenados por distância, mesma camada, dentro do raio →
+  cascade de regras **intacta** (designer_intent → intent_known → locked →
+  protected_void → layer_match → not_solid → distance → height_delta →
+  material/water → bridge_geometry → space_available → auto → propose).
+- **Auto** (≤1.5m, Δh≤0.3): proposta `evaluateConnection` → DCEL
+  `createRegion` → **executada**; `bridgeIds = affected − [a,b]` (só as
+  NOVAS regiões). **Proposta** (1.5–4m): `pendingConnProposals`, nunca
+  executa; confirmação reavaliada (doutrina Q-002).
+- Relatório `AdaptationReport` em `OperationReport.adaptation` (avaliados,
+  executados, propostas, keptSeparate com regra) — evidência honesta em
+  cada operação; `connectionIntentOf`/`pendingConnectionProposals` públicos;
+  limpeza em `removeRegion`; `semanticFamily:'connection'` nas pontes
+  (material sempre via `planPlatform(…, {material})`, como o kernel já faz).
+
+### Geometria da ponte (a lição grande da ronda)
+
+Candidato diagonal **não é contorno simples**: `outlineStaysOutside`
+(exata) foi abandonada. Sistema final: **MÚLTIPLOS candidatos**
+(aresta×aresta, maior|área| primeiro, `MAX_BRIDGE_CANDIDATES=8`) →
+filtros `area ≥ 0.05` + **`outlineCutsShapes`** (corte legítimo = parâmetros
+normalizados t,u ∈ (0.01,0.99) — toques nas extremidades são a ligação da
+ponte) → espaço livre (`space_available`) → DCEL tenta **cada** outline
+até um passar (`createRegion` rejeita em vez de falhar).
+
+Bugs encontrados e corrigidos (todos com teste vermelho antes):
+`bridgeIds` incluía o V vizinho alterado; `u` de Cramer sem negação
+(cortes escapavam ao EPS → outline diagonal que recortava A/B virava
+proposta → DCEL recusava na confirmação); `freeOutlines: Vec2XZ[]` em vez
+de `Vec2XZ[][]` (proposta virava 1 ponto); offsetAlong rejeitava contacto
+exato em VÉRTICE (par radial d=0); candidate colinear (área→0) matava o
+caso; testes exigiam `planPlatform` cru na ponte (semanticFamily
+'connection' não é strata → wrapper do kernel resolve).
+
+### Evidência
+
+- `adaptation.test.ts` — **14 its** (default→separate sem mutação; auto;
+  forbidden; locked; protectedVoid; proposta 1.5–4.0; camadas; void
+  not_solid; determinismo byte-equal; integração4.4 malha válida +
+  paredes partilhadas SUPRIMIDAS; re-entrância; obstáculo→space_available;
+  limpeza na remoção) — **14/14 ✓**.
+- Gates: **tsc 0 · wb20 146/146 · full 311/312 (só system3) · build 988ms**.
+- Capturas reais (`?wb20=1&mesh=gen-connect*`): **wb20-19** gap1 →
+  `regiões=3, ligados=1` (ponte visível); **wb20-20** gap2.5 → `propostas=1`,
+  vazio visível, "aguardam confirmação"; **wb20-21** gap1 forbidden →
+  `separadas=1 regra designer_intent`. `pageerrors: none`.
+- Botão7 no preview · seed fixo 7+42 · HUD com regra de cada separação.
+
+### Limitações declaradas (para rondas futuras)
+
+- **Re-avaliação de pontes existentes ao editar região = Round4.7**
+  (hoje: pontes não são revalidadas quando A/B mudam após a criação).
+- Proposta pendente não sobrevive a remoção da região (limpeza) — correto,
+  mas sem re-proposição automática.
+- `shapeGenerator` não gera sulcos/concavidades dirigidas (fora do âmbito).
