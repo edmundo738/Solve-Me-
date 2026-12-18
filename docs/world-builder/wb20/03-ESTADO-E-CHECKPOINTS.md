@@ -603,3 +603,47 @@ Critérios mantidos: conservação da área líquida · zero degenerados · zero
 
 ###7. Estado final Round 4.1.2
 A entrada agora é validada em TOPOLOGIA completa: simplicidade, finitude e relações de contenção — **só geometria suportada e comprovada chega ao Ear Clipping**. Aguarda revisão do dono antes da **Round 4.2 — exclusivamente paredes laterais** (o dono lembrou: paredes que ACOMPANHEM os contornos reais — reentrâncias, segmentos aproximando curvas e furos — não uma caixa debaixo da superfície).
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.1.3 — Fecho da validação de contactos topológicos
+
+**Data:** 2026-12-12 · **Base:** `bd7c976` (revisão do dono:1 brecha topológica + auditoria de pontes + ordem/documentação). Micro-round — sem alteração de arquitetura da triangulação.
+
+###1. A brecha (encontrada na revisão)
+Na validação **furo ↔ exterior** só se testavam: vértice-do-furo na fronteira exterior + `edgeBlocks()` (cruzamento/sobreposição entre arestas). **Faltava o caso inverso**: um **vértice do EXTERIOR pousado no interior de uma aresta do furo** — contacto pontual SEM cruzamento próprio, que `edgeBlocks()` não deteta (o produto dos sinais num extremo é zero). Passava geometria cujo furo toca a fronteira exterior num único ponto — relevante em contornos côncavos/irregulares.
+
+###2. Correção aplicada
+- **Validação SIMÉTRICA completa (5a)**: (i) vértice-do-furo na fronteira exterior; (ii) **NOVO: vértice-do-exterior na fronteira do furo** (`pointRelation(v, h) === 'on'`); (iii) cruzamentos entre arestas; (iv) sobreposições colineares de comprimento positivo. Qualquer contacto entre fronteiras → `INVALID_INPUT` — funciona para convexos, côncavos e irregulares (regra genérica, não o exemplo).
+- **Auditoria de `findBridge()` (2)**: novo teste de **grazing** — vértice de QUALQUER fronteira no INTERIOR da ponte bloqueia o par (contacto pontual indevido); os **extremos M e V continuam legítimos** (pontos de ligação da ponte: `samePoint` isenta-os). Passe único mantido: ponte não atravessa o exterior nem furo algum (ponto médio dentro do anel, fora do próprio furo e fora de qualquer outro).
+- **Ordem e documentação (3)**: sequência real reorganizada E documentada com precisão — `1) finitas (raw) →2) cópias preparadas (dedupe, sem tocar no original) → 3) SIMPLICIDADE (hasSelfIntersection) ANTES da orientação e ANTES da área → 4) orientação + área → 5a) furo↔exterior → 5b) furo↔furo → pontes → ear clipping`. O comentário já não afirma o que o código não faz. Nota: a auto-intersecção é independente da orientação (reversão não muda cruzamentos) — por isso pode correr antes.
+
+###3. Testes — R4.10 (R4.1–R4.9 PRESERVADOS,17/17 no ficheiro)
+| Caso | Prova |
+|---|---|
+| ponta de escavação U pousada no **interior** da aresta do furo (a brecha) | `INVALID_INPUT`, explain com "toca o anel exterior" + "vértice exterior", `indices:[]`, `vertices` = original |
+| o **mesmo caso com orientações invertidas** (exterior e furos revertidos) | idêntica recusa, `indices:[]`, `vertices` = original revertido |
+| contacto tangencial **vértice-a-canto** (ponta = canto do furo) | `INVALID_INPUT` "toca o anel exterior", sem triângulos |
+| **controlo válido**: mesmo U com furo sem contacto | bateria completa (área29 = 33−4, ∩furos, sobreposição) + determinismo |
+| **regressão de pontes**: donut clássico pós-correção | bateria completa + determinismo |
+
+Comentário do bowtie no R4.8 corrigido (a SIMPLICIDADE passou a ser verificada antes da área — a recusa continua `INVALID_INPUT`).
+
+###4. Limites da micro-round respeitados
+Ear Clipping intocado · `TriangulationResult` intocado · `PlatformPlan` intocado · `TopSurfaceBuilder` intocado · paredes/estratos/underside/colisão/editor/WFC intocados.
+
+###5. Gates Round 4.1.3 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0, 0 erros**
+- `npx vitest run src/wb20/` → **90/90** (connection19 + wb20.test18 + wb20-03.test11 + integrity.test25 + topSurface.test17)
+- `npm run test` → **255/256, 22 ficheiros** — falha única = `system3` baseline (intocada)
+- `npm run build` → **980 ms, exit0**
+- Smoke real (Chromium, dev :3001): `normal`/`conflict`/`chain` com `invariantes OK`, **0 erros de página**
+
+###6. Limitações restantes
+- `EARCLIP_IMPOSSIBLE` continua não exercitado por entradas válidas (teorema das duas oresthas) — caminho de segurança documentado.
+- Furo totalmente fora do exterior continua a falhar como `BRIDGE_NOT_FOUND` (contrato R4.8) — igualmente explícito e sem triângulos.
+- Interseção polígono–polígono completa (furos côncavos) continua adiada para a validação final da Round 4.
+- Ponte O(V²·arestas) + grazing O(V·arestas) e par-a-par O(T²) — escala de prova.
+
+###7. Estado final Round 4.1.3
+**Contactos topológicos fechados e demonstrados por testes** (não só documentados): qualquer contacto furo↔exterior é `INVALID_INPUT` com geometria original e sem triangulação parcial; as pontes continuam a funcionar (provas verdes). Aguarda revisão do dono antes da **Round 4.2 — exclusivamente paredes laterais**.
