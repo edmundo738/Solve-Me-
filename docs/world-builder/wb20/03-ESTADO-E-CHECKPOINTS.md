@@ -1095,3 +1095,71 @@ um bolso central → **o contorno reconstruído saiu com2 anéis naturalmente**
   proposta); sem transições construídas automaticamente acima do auto.
 - Contorno não é reutilizado ainda em colisão/personagem (fica para o
   slice).
+
+---
+
+## ROUND 4.7 — Validação visual e interação (ambiente de testes) · CONCLUÍDA
+
+> Roteiro (L18): *"Tudo num ambiente3D: colocação, edição, remoção,
+> bloqueios, visualização das consequências."* Pedido do proprietário:
+> *"primeiro abre apenas uma página de testes aqui no preview que vai
+> direito para o editor e tester para eu acompanhar o que se está a ser
+> feito."* **Executado, testado e demonstrado** (smoke +4 capturas reais).
+
+### O que passou a existir
+
+- **Página de testes (portal)** — `/?` na raiz (sem parâmetros) ou
+  `/?wb20=test`: estado da sequência4.1→4.7→slice, entrada direta no
+  editor, acesso ao jogo (`?wb20=game`) e aos instrumentos.
+- **Editor & Tester3D** — `/?wb20=editor` sobre o kernel REAL:
+  - **Colocar**: clique no chão cria forma GERADA (4.4) com material e
+    intenção escolhidos; a adaptação (4.5) tenta ligar sozinha.
+  - **Editar**: material (`assignMaterial`), intenção (`setConnectionIntent`
+    — NOVO), bloqueio (`setRegionLocked`).
+  - **Remover**: `removeRegion` + limpeza de propostas (4.5).
+  - **Propostas**: desenhadas a CIANO na cena; CONFIRMAR
+    (`confirmConnectionProposal`) ou RECUSAR (`declineConnectionProposal`
+    — NOVO) no painel ESTADO.
+  - **LOG**: cada operação com ok/explicação/resumo de adaptação.
+  - **TESTES**: `runAllChecks()` ao vivo — **12 fluxos contra kernels
+    novos**; a MESMA função corre em `liveChecks.test.ts` (verde aqui =
+    verde lá).
+  - **ESTADO**: validação do mundo (topologia/ocupação/autoridade/
+    fronteiras), tabela de regiões, estrutura da seleção.
+- **Roteamento**: raiz limpa = portal; `?wb20=game` = jogo inalterado;
+  `?wb20=1…` = instrumentos como sempre; outros parâmetros de jogo
+  (`?room`, `?debug`, `?editor=1`) continuam a abrir o jogo.
+
+### Bugs encontrados e corrigidos (com vermelho antes)
+
+1. **Proposta confirmada não era consumida da fila** (bug latente da4.5 —
+   nenhum teste aferia): `confirmConnectionProposal` criava a ponte mas
+   deixava o cartão "pendente" para sempre. Corrigido com
+   `kernel.consumeConnectionProposal(decision)` no caminho de sucesso —
+   o teste `proposta+confirm` falhava antes (`pendentes=1`) e passa agora.
+2. Smoke frágil com `networkidle0` (módulos do dev server + fonts
+   externas bloqueadas) → `domcontentloaded` + esperas explícitas.
+
+### Evidência
+
+- `liveChecks.test.ts` — **12 fluxos verdes** (auto, proposta+confirm,
+  forbidden, locked, estrutura, vazio encerrado, remoção limpa, recusa,
+  edição de intenção, determinismo, malha, vértice não liga).
+- **Smoke real** (`tools/smoke-wb20-editor.mjs`, exit0): portal ✓ ·
+  editor `{regions:2, proposals:1, topologyValid:true}` ✓ · jogo
+  (canvas) ✓ · sem pageerrors.
+- **Capturas reais** (puppeteer, `tools/capture-wb20-47.mjs`):
+  wb20-23 portal (sequência4.1–4.7 EM CURSO) · wb20-24 editor (2 peças +
+  proposta a ciano + banner) · wb20-25 **12/12 passam NO BROWSER** ·
+  wb20-26 estado (validação toda ok + cartão CONFIRMAR/RECUSAR).
+- Gates: **tsc0 · wb20 160/160 · full325/326 (só system3) · build1.04s**.
+
+### Limitações declaradas
+
+- **Sem arrastar vértices/geometria**: mover a forma de uma peça exige
+  cascata DCEL+kernel (moveVertex direto deixaria caches obsoletos) —
+  edição é material/intenção/bloqueio/remoção/colocação.
+- Sem edição de elevação (topY) — API dedicada não existe ainda.
+- Mundo inicial do editor = demonstração fixa (2 peças + proposta).
+- `DISABLE_HMR=true` no dev server do preview: após edições de código é
+  preciso REINICIAR o servidor (o watch está desligado por estabilidade).
