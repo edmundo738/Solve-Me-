@@ -71,6 +71,13 @@ export interface ConnectionDecision {
 
 export const AUTO_GAP_M = 1.5;
 export const AUTO_DH_M = 0.3;
+/**
+ * Tolerância de vírgula flutuante nos limites do auto (Round 4.6): valores
+ * exatos do designer (Δh = 1.0 − 0.7 = 0.30000000000000004) não podem
+ * escapar ao limiar por ruído binário — a regra é a mesma, só o corte é
+ * estável.
+ */
+export const AUTO_EPS_M = 1e-9;
 export const PROPOSE_GAP_M = 4.0;
 export const PROPOSE_DH_M = 1.5;
 const BRIDGE_HALF_WIDTH_M = 0.5;
@@ -560,7 +567,7 @@ export function evaluateConnection(
   rulesPassed.push('space_available');
 
   /*6 · claramente válida e baixo risco → execução automática (DCEL = veto final) */
-  if (gap <= AUTO_GAP_M && dh <= AUTO_DH_M) {
+  if (gap <= AUTO_GAP_M + AUTO_EPS_M && dh <= AUTO_DH_M + AUTO_EPS_M) {
     let executed: OperationReport | null = null;
     let lastDcelReason = '';
     for (const candidate of freeOutlines) {
@@ -598,14 +605,14 @@ export function evaluateConnection(
   /*7 · plausível mas ambígua → PROPOSTA (nunca efetiva sozinha) */
   const outline = freeOutlines[0];
   const ambiguous: string[] = [];
-  if (gap > AUTO_GAP_M) ambiguous.push(`gap ${metrics.gapMeters} m acima do limiar automático`);
-  if (dh > AUTO_DH_M) ambiguous.push(`Δh ${metrics.heightDeltaMeters} m acima do limiar automático`);
+  if (gap > AUTO_GAP_M + AUTO_EPS_M) ambiguous.push(`gap ${metrics.gapMeters} m acima do limiar automático`);
+  if (dh > AUTO_DH_M + AUTO_EPS_M) ambiguous.push(`Δh ${metrics.heightDeltaMeters} m acima do limiar automático`);
   reasons.push(`Várias leituras plausíveis: ${ambiguous.join('; ')} — decisão de design pendente`);
   return finish('propose', {
     proposal: {
-      kind: dh > AUTO_DH_M ? 'extension' : 'bridge',
+      kind: dh > AUTO_DH_M + AUTO_EPS_M ? 'extension' : 'bridge',
       outline,
-      label: dh > AUTO_DH_M ? 'Extensão adaptativa (degrau)' : 'Ponte rasa',
+      label: dh > AUTO_DH_M + AUTO_EPS_M ? 'Extensão adaptativa (degrau)' : 'Ponte rasa',
       aId,
       bId,
       intent: effIntent,

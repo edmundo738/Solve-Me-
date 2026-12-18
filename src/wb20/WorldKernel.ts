@@ -34,6 +34,8 @@ import {
   PROPOSE_GAP_M,
   type ConnectionDecision,
 } from './connection';
+// Round 4.6: estruturas maiores — módulo puro de leitura (sem ciclo).
+import { buildStructureReport, type StructureReport } from './structure';
 
 /** Materiais sólidos admitidos em adaptação automática (água = edição explícita). */
 const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
@@ -1375,6 +1377,19 @@ export class WorldKernel {
         : { ok: false, reason: 'REGION_NOT_FOUND' };
     }
     return planPlatform(this.topology, regionId, { material });
+  }
+
+  /* ─────────────────── Estruturas maiores (Round 4.6) ─────────────────── */
+
+  /**
+   * Estrutura que contém `regionId`: componente conexo por ARESTA (peças +
+   * pontes), contorno reconstruído, transições geométricas e coerência de
+   * superfícies (todos os membros com plano). Toque em vértice não liga.
+   */
+  structureOf(regionId: RegionId): StructureReport {
+    return buildStructureReport(this.topology, regionId, (id) =>
+      this.planPlatform(id),
+    );
   }
 
   /* ─────────────────── Acessos às três camadas ─────────────────── */
