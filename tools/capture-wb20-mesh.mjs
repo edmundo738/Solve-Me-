@@ -30,6 +30,8 @@ const SHAPES = [
   ['gen-connect', 'wb20-19-mesh-gen-connect'],
   ['gen-connect-proposal', 'wb20-20-mesh-gen-connect-proposal'],
   ['gen-connect-separate', 'wb20-21-mesh-gen-connect-separate'],
+  // Round 4.6 — cadeia de3 + estrutura + contorno reconstruído
+  ['gen-connect-chain', 'wb20-22-mesh-structure'],
 ];
 
 const browser = await puppeteer.launch({
@@ -90,8 +92,11 @@ for (const [id, file] of SHAPES) {
   const pairTag = info.pair
     ? ` pair{gap=${info.pair.gapMeters},regiões=${info.pair.regions},avaliados=${info.pair.adaptation?.evaluated ?? 0},ligados=${info.pair.adaptation?.executed ?? 0},propostas=${info.pair.adaptation?.proposed ?? 0},separadas=${info.pair.adaptation?.keptSeparate.length ?? 0}}`
     : '';
+  const structTag = info.pair?.structure
+    ? ` estrutura{membros=${info.pair.structure.members},peças=${info.pair.structure.pieces},pontes=${info.pair.structure.bridges},contorno=${info.pair.structure.outlineRings} anéis,área=${info.pair.structure.outlineAreaSqMeters.toFixed(1)},costuras=${info.pair.structure.seamEdgeCount},transições=${info.pair.structure.transitions.length},válida=${info.pair.structure.valid}}`
+    : '';
   console.log(
-    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%${genTag}${pairTag}`,
+    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%${genTag}${pairTag}${structTag}`,
   );
 }
 

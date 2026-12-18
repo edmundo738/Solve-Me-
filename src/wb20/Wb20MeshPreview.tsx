@@ -175,7 +175,11 @@ function readGenSeed(): number {
 
 /* ─────────── Round 4.5: duas formas geradas + adaptação ─────────── */
 
-type ConnectMode = 'gen-connect' | 'gen-connect-proposal' | 'gen-connect-separate';
+type ConnectMode =
+  | 'gen-connect'
+  | 'gen-connect-proposal'
+  | 'gen-connect-separate'
+  | 'gen-connect-chain';
 
 interface PairInfo {
   mode: ConnectMode;
@@ -191,6 +195,21 @@ interface PairInfo {
     keptSeparate: Array<{ aId: string; bId: string; rule: string }>;
   } | null;
   pendingProposals: number;
+  /** Round4.6 — presente no modo chain: relatório da estrutura combinada. */
+  structure?: {
+    members: number;
+    pieces: number;
+    bridges: number;
+    outlineRings: number;
+    outlineHoleCount: number;
+    outlineAreaSqMeters: number;
+    memberAreaSqMeters: number;
+    seamEdgeCount: number;
+    transitions: Array<{ deltaHeightMeters: number }>;
+    outline: Vec2XZ[][];
+    valid: boolean;
+    explain: string;
+  };
 }
 
 /**
@@ -262,6 +281,127 @@ function buildGenPair(mode: ConnectMode):
           }
         : null,
       pendingProposals: k.pendingConnectionProposals().length,
+    },
+  };
+}
+
+/** Aproxima `moving` de `target` até ao gap alvo (iterativo, determinístico). */
+function alignRingToGap(target: Vec2XZ[], moving: Vec2XZ[], gap: number): Vec2XZ[] {
+  let ring = moving;
+  for (let i = 0; i < 10; i++) {
+    const near = nearestBetweenRings(target, ring);
+    if (Math.abs(near.dist - gap) < 0.01) break;
+    const dx = (near.pA.x - near.pB.x) / near.dist;
+    const dz = (near.pA.z - near.pB.z) / near.dist;
+    const move = near.dist - gap;
+    ring = ring.map((p) => ({ x: p.x + dx * move, z: p.z + dz * move }));
+  }
+  return ring;
+}
+
+function centroid(ring: Vec2XZ[]): { x: number; z: number } {
+  let x = 0;
+  let z = 0;
+  for (const p of ring) {
+    x += p.x;
+    z += p.z;
+  }
+  return { x: x / ring.length, z: z / ring.length };
+}
+
+/**
+ * Round4.6 — CADEIA de3 formas geradas ligadas automaticamente →1
+ * ESTRUTURA: relatório (membros, contorno reconstruído, transições) que o
+ * HUD mostra e o contorno desenhado sobre a cena comprova visualmente.
+ */
+function buildGenChain():
+  | { items: { plan: PlatformPlan; dx: number; dz: number }[]; info: PairInfo }
+  | { error: string } {
+  const g1 = generateOutline(7, GEN_PARAMS);
+  const g2 = generateOutline(42, GEN_PARAMS);
+  const g3 = generateOutline(1337, GEN_PARAMS);
+  if (!g1.ok) return { error: `forma A (seed7): ${g1.reason}` };
+  if (!g2.ok) return { error: `forma B (seed42): ${g2.reason}` };
+  if (!g3.ok) return { error: `forma C (seed1337): ${g3.reason}` };
+
+  const k = new WorldKernel({ seed: 1 });
+  const a = k.createRegion({
+    ring: g1.ring,
+    material: 'grass',
+    topY: 1,
+    connectionIntent: 'requested',
+  });
+  if (!a.ok) return { error: `DCEL recusou A: ${a.explain}` };
+
+  const ringB = alignRingToGap(g1.ring, g2.ring.map((p) => ({ x: p.x + 16, z: p.z })), 1);
+  const b = k.createRegion({
+    ring: ringB,
+    material: 'dirt',
+    topY: 1,
+    connectionIntent: 'requested',
+  });
+  if (!b.ok) return { error: `DCEL recusou B: ${b.explain}` };
+
+  // C para TRÁS de B (oposto a A) → cadeia A–B–C, nunca triângulo
+  const ca = centroid(g1.ring);
+  const cb = centroid(ringB);
+  const dirx = cb.x - ca.x;
+  const dirz = cb.z - ca.z;
+  const len = Math.hypot(dirx, dirz) || 1;
+  const ringC0 = g3.ring.map((p) => ({
+    x: p.x + cb.x + (dirx / len) * 24,
+    z: p.z + cb.z + (dirz / len) * 24,
+  }));
+  const ringC = alignRingToGap(ringB, ringC0, 1);
+  const c = k.createRegion({
+    ring: ringC,
+    material: 'grass',
+    topY: 1,
+    connectionIntent: 'requested',
+  });
+  if (!c.ok) return { error: `DCEL recusou C: ${c.explain}` };
+
+  const structure = k.structureOf('reg_00001');
+  const items: { plan: PlatformPlan; dx: number; dz: number }[] = [];
+  for (const r of k.topology.getAllRegions()) {
+    const plan = k.planPlatform(r.id);
+    if (!('ok' in plan)) items.push({ plan, dx: 0, dz: 0 });
+  }
+  const ad = c.adaptation;
+  return {
+    items,
+    info: {
+      mode: 'gen-connect-chain',
+      gapMeters: 1,
+      vertsA: g1.vertexCount,
+      vertsB: g2.vertexCount,
+      regions: k.topology.getAllRegions().length,
+      intent: 'requested',
+      adaptation: ad
+        ? {
+            evaluated: ad.evaluated,
+            executed: ad.executedPairs.length,
+            proposed: ad.proposed.length,
+            keptSeparate: ad.keptSeparate,
+          }
+        : null,
+      pendingProposals: k.pendingConnectionProposals().length,
+      structure: {
+        members: structure.regionIds.length,
+        pieces: structure.pieceIds.length,
+        bridges: structure.bridgeIds.length,
+        outlineRings: structure.outlineRings.length,
+        outlineHoleCount: structure.outlineHoleCount,
+        outlineAreaSqMeters: structure.outlineAreaSqMeters,
+        memberAreaSqMeters: structure.memberAreaSqMeters,
+        seamEdgeCount: structure.seamEdgeCount,
+        transitions: structure.transitions.map((t) => ({
+          deltaHeightMeters: t.deltaHeightMeters,
+        })),
+        outline: structure.outlineRings,
+        valid: structure.valid,
+        explain: structure.explain,
+      },
     },
   };
 }
@@ -365,6 +505,17 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       items = built.items;
       gen = built.info;
       setGenInfo(built.info);
+    } else if (shapeId === 'gen-connect-chain') {
+      const built = buildGenChain();
+      if ('error' in built) {
+        setGenError(built.error);
+        window.__wb20mesh = JSON.stringify({ shape: shapeId, error: built.error });
+        window.__wb20ready = true;
+        return;
+      }
+      items = built.items;
+      pair = built.info;
+      setPairInfo(built.info);
     } else if (shapeId.startsWith('gen-connect')) {
       const built = buildGenPair(shapeId as ConnectMode);
       if ('error' in built) {
@@ -442,6 +593,24 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       scene.add(tm, sm);
       box.expandByObject(tm);
       box.expandByObject(sm);
+    }
+
+    // Round4.6: contorno RECONSTRUÍDO da estrutura (modo chain) desenhado
+    // sobre a cena — prova visual de que o outline calculado corresponde à
+    // geometria real das peças + pontes.
+    if (pair?.structure) {
+      const topY = Math.max(...items.map((i) => i.plan.elevation.topY), 0) + 0.03;
+      for (const ring of pair.structure.outline) {
+        const pts = ring.map((p) => new THREE.Vector3(p.x, topY, p.z));
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        scene.add(
+          new THREE.LineLoop(
+            geo,
+            new THREE.LineBasicMaterial({ color: 0xe0a458 }),
+          ),
+        );
+        geoms.push(geo);
+      }
     }
 
     const center = box.getCenter(new THREE.Vector3());
@@ -621,6 +790,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
             {pairInfo.mode === 'gen-connect' && 'ADAPTAÇÃO · LIGADA AUTOMATICAMENTE'}
             {pairInfo.mode === 'gen-connect-proposal' && 'ADAPTAÇÃO · PROPOSTA PENDENTE (sem ponte)'}
             {pairInfo.mode === 'gen-connect-separate' && 'ADAPTAÇÃO · MANTIDAS SEPARADAS (forbidden)'}
+            {pairInfo.mode === 'gen-connect-chain' && 'ESTRUTURA · CADEIA DE3 LIGADA + CONTORNO RECONSTRUÍDO'}
           </div>
           <div>
             formas geradas: seed7 ({pairInfo.vertsA} v) + seed42 ({pairInfo.vertsB} v) · gap{' '}
@@ -641,6 +811,30 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
           {pairInfo.pendingProposals > 0 && (
             <div style={{ color: '#e0a458' }}>
               {pairInfo.pendingProposals} proposta(s) aguardam confirmação do designer
+            </div>
+          )}
+          {pairInfo.structure && (
+            <div style={{ color: '#7fc96b', marginTop: 4 }}>
+              estrutura: {pairInfo.structure.members} membros (
+              {pairInfo.structure.pieces} peças + {pairInfo.structure.bridges}{' '}
+              pontes) · contorno: {pairInfo.structure.outlineRings} anel(is) (
+              {pairInfo.structure.outlineHoleCount} furo) ·{' '}
+              {pairInfo.structure.outlineAreaSqMeters.toFixed(1)} m² (membros{' '}
+              {pairInfo.structure.memberAreaSqMeters.toFixed(1)}) · costuras
+              internas {pairInfo.structure.seamEdgeCount} · transições{' '}
+              {pairInfo.structure.transitions.length}
+              {pairInfo.structure.transitions.length > 0 &&
+                ` (Δh ${pairInfo.structure.transitions
+                  .map((t) => t.deltaHeightMeters.toFixed(2))
+                  .join(', ')})`}{' '}
+              ·{' '}
+              {pairInfo.structure.valid ? (
+                <span style={{ color: '#7fc96b' }}>VÁLIDA</span>
+              ) : (
+                <span style={{ color: '#e05b5b' }}>
+                  INVÁLIDA: {pairInfo.structure.explain}
+                </span>
+              )}
             </div>
           )}
           <div style={{ color: '#a89880' }}>
