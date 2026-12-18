@@ -26,6 +26,8 @@ import { buildTopSurface } from './topSurfaceBuilder';
 import { buildSideWalls } from './sideWallBuilder';
 import { generateOutline, type ShapeParams } from './shapeGenerator';
 import { WorldKernel } from './WorldKernel';
+import { nearestBetweenRings } from './connection';
+import type { ConnectionIntent } from './contracts';
 
 declare global {
   interface Window {
@@ -171,6 +173,99 @@ function readGenSeed(): number {
   return Number.isFinite(n) ? n : 7;
 }
 
+/* ─────────── Round 4.5: duas formas geradas + adaptação ─────────── */
+
+type ConnectMode = 'gen-connect' | 'gen-connect-proposal' | 'gen-connect-separate';
+
+interface PairInfo {
+  mode: ConnectMode;
+  gapMeters: number;
+  vertsA: number;
+  vertsB: number;
+  regions: number;
+  intent: ConnectionIntent;
+  adaptation: {
+    evaluated: number;
+    executed: number;
+    proposed: number;
+    keptSeparate: Array<{ aId: string; bId: string; rule: string }>;
+  } | null;
+  pendingProposals: number;
+}
+
+/**
+ * Duas formas GERADAS (Round4.4) aproximadas a um gap alvo; a criação de
+ * B dispara a ADAPTAÇÃO (Round4.5): consoante o modo, liga-se
+ * automaticamente, propõe-se sem executar, ou mantém-se separadas.
+ */
+function buildGenPair(mode: ConnectMode):
+  | { items: { plan: PlatformPlan; dx: number; dz: number }[]; info: PairInfo }
+  | { error: string } {
+  const gapTarget = mode === 'gen-connect-proposal' ? 2.5 : 1.0;
+  const intent: ConnectionIntent =
+    mode === 'gen-connect-separate' ? 'forbidden' : 'requested';
+  const g1 = generateOutline(7, GEN_PARAMS);
+  const g2 = generateOutline(42, GEN_PARAMS);
+  if (!g1.ok) return { error: `forma A (seed7): ${g1.reason} — ${g1.explain}` };
+  if (!g2.ok) return { error: `forma B (seed42): ${g2.reason} — ${g2.explain}` };
+
+  const k = new WorldKernel({ seed: 1 });
+  const a = k.createRegion({
+    ring: g1.ring,
+    material: 'grass',
+    topY: 1,
+    connectionIntent: intent,
+  });
+  if (!a.ok) return { error: `DCEL recusou a forma A: ${a.explain}` };
+
+  // Aproximação iterativa de B até ao gap alvo na direção do par mais próximo
+  let ringB = g2.ring.map((p) => ({ x: p.x + 16, z: p.z }));
+  for (let i = 0; i < 10; i++) {
+    const near = nearestBetweenRings(g1.ring, ringB);
+    if (Math.abs(near.dist - gapTarget) < 0.01) break;
+    const dx = (near.pA.x - near.pB.x) / near.dist;
+    const dz = (near.pA.z - near.pB.z) / near.dist;
+    const move = near.dist - gapTarget;
+    ringB = ringB.map((p) => ({ x: p.x + dx * move, z: p.z + dz * move }));
+  }
+  const finalGap = nearestBetweenRings(g1.ring, ringB).dist;
+
+  const b = k.createRegion({
+    ring: ringB,
+    material: 'dirt',
+    topY: 1,
+    connectionIntent: intent,
+  });
+  if (!b.ok) return { error: `DCEL recusou a forma B: ${b.explain}` };
+
+  const items: { plan: PlatformPlan; dx: number; dz: number }[] = [];
+  for (const r of k.topology.getAllRegions()) {
+    const plan = k.planPlatform(r.id);
+    if (!('ok' in plan)) items.push({ plan, dx: 0, dz: 0 });
+  }
+  const ad = b.adaptation;
+  return {
+    items,
+    info: {
+      mode,
+      gapMeters: Math.round(finalGap * 100) / 100,
+      vertsA: g1.vertexCount,
+      vertsB: g2.vertexCount,
+      regions: k.topology.getAllRegions().length,
+      intent,
+      adaptation: ad
+        ? {
+            evaluated: ad.evaluated,
+            executed: ad.executedPairs.length,
+            proposed: ad.proposed.length,
+            keptSeparate: ad.keptSeparate,
+          }
+        : null,
+      pendingProposals: k.pendingConnectionProposals().length,
+    },
+  };
+}
+
 const MESH_SHAPES: MeshShape[] = [
   {
     id: 'irregular',
@@ -232,6 +327,7 @@ function toGeometry(data: {
 export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
   const [shapeId, setShapeId] = useState(
     initialShape === 'gen' ||
+      initialShape?.startsWith('gen-connect') === true ||
       MESH_SHAPES.some((s) => s.id === initialShape)
       ? (initialShape as string)
       : 'irregular',
@@ -239,6 +335,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
   const [webglError, setWebglError] = useState<string | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
   const [genInfo, setGenInfo] = useState<GenInfo | null>(null);
+  const [pairInfo, setPairInfo] = useState<PairInfo | null>(null);
   const [genSeed] = useState(readGenSeed);
   const mountRef = React.useRef<HTMLDivElement | null>(null);
   const shape = useMemo(() => MESH_SHAPES.find((s) => s.id === shapeId), [shapeId]);
@@ -250,11 +347,13 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
     setWebglError(null);
     setGenError(null);
     setGenInfo(null);
+    setPairInfo(null);
 
     // Round 4.4: modo gerado — GERO antes de criar o renderer; se a
     // geração falhar, a falha aparece honestamente no HUD (sem cena).
     let items: { plan: PlatformPlan; dx: number; dz: number }[];
     let gen: GenInfo | null = null;
+    let pair: PairInfo | null = null;
     if (shapeId === 'gen') {
       const built = buildGenShape(genSeed);
       if ('error' in built) {
@@ -266,6 +365,17 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       items = built.items;
       gen = built.info;
       setGenInfo(built.info);
+    } else if (shapeId.startsWith('gen-connect')) {
+      const built = buildGenPair(shapeId as ConnectMode);
+      if ('error' in built) {
+        setGenError(built.error);
+        window.__wb20mesh = JSON.stringify({ shape: shapeId, error: built.error });
+        window.__wb20ready = true;
+        return;
+      }
+      items = built.items;
+      pair = built.info;
+      setPairInfo(built.info);
     } else {
       items = shape?.items ?? [];
     }
@@ -352,6 +462,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       ringCount,
       webgl: true,
       ...(gen ? { gen } : {}),
+      ...(pair ? { pair } : {}),
     });
     const raf = requestAnimationFrame(() => {
       window.__wb20ready = true;
@@ -451,6 +562,21 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
         >
           6 · Gerada (seed do URL — Round 4.4)
         </button>
+        <button
+          onClick={() => setShapeId('gen-connect')}
+          style={{
+            background: shapeId.startsWith('gen-connect') ? '#c84b31' : '#241c14',
+            color: '#e8dcc8',
+            border: '1px solid #5a4636',
+            padding: '6px 10px',
+            fontFamily: 'inherit',
+            fontWeight: shapeId.startsWith('gen-connect') ? 700 : 400,
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          7 · Duas geradas + adaptação (Round 4.5)
+        </button>
       </div>
       {genError && (
         <div
@@ -472,6 +598,54 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
             Geração recusada (Round 4.4) — nada foi construído
           </div>
           <div style={{ fontSize: 13, color: '#e8dcc8' }}>{genError}</div>
+        </div>
+      )}
+      {pairInfo && shapeId.startsWith('gen-connect') && (
+        <div
+          data-testid="pair-hud"
+          style={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            background: '#241c14ee',
+            border: '1px solid #5a4636',
+            padding: '10px 14px',
+            fontFamily: 'ui-monospace, monospace',
+            fontSize: 12,
+            lineHeight: 1.7,
+            color: '#e8dcc8',
+            maxWidth: 380,
+          }}
+        >
+          <div style={{ color: '#7fc96b', fontWeight: 700 }}>
+            {pairInfo.mode === 'gen-connect' && 'ADAPTAÇÃO · LIGADA AUTOMATICAMENTE'}
+            {pairInfo.mode === 'gen-connect-proposal' && 'ADAPTAÇÃO · PROPOSTA PENDENTE (sem ponte)'}
+            {pairInfo.mode === 'gen-connect-separate' && 'ADAPTAÇÃO · MANTIDAS SEPARADAS (forbidden)'}
+          </div>
+          <div>
+            formas geradas: seed7 ({pairInfo.vertsA} v) + seed42 ({pairInfo.vertsB} v) · gap{' '}
+            {pairInfo.gapMeters} m · intenção={pairInfo.intent}
+          </div>
+          <div>
+            regiões no mundo: {pairInfo.regions} · avaliados:{' '}
+            {pairInfo.adaptation?.evaluated ?? 0} · ligados:{' '}
+            {pairInfo.adaptation?.executed ?? 0} · propostas:{' '}
+            {pairInfo.adaptation?.proposed ?? 0} · separadas:{' '}
+            {pairInfo.adaptation?.keptSeparate.length ?? 0}
+          </div>
+          {pairInfo.adaptation?.keptSeparate.map((k2) => (
+            <div key={`${k2.aId}-${k2.bId}`} style={{ color: '#e0a458' }}>
+              separadas: {k2.aId}↔{k2.bId} · regra {k2.rule}
+            </div>
+          ))}
+          {pairInfo.pendingProposals > 0 && (
+            <div style={{ color: '#e0a458' }}>
+              {pairInfo.pendingProposals} proposta(s) aguardam confirmação do designer
+            </div>
+          )}
+          <div style={{ color: '#a89880' }}>
+            DCEL = autoridade · Q-002: proximidade não autoriza sozinha
+          </div>
         </div>
       )}
       {genInfo && shapeId === 'gen' && (

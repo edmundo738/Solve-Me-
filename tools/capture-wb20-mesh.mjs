@@ -26,6 +26,10 @@ const SHAPES = [
   ['gen&seed=42', 'wb20-16-mesh-gen-42'],
   ['gen&seed=1337', 'wb20-17-mesh-gen-1337'],
   ['gen&seed=2026', 'wb20-18-mesh-gen-2026'],
+  // Round 4.5 — duas geradas + adaptação (auto / proposta / separadas)
+  ['gen-connect', 'wb20-19-mesh-gen-connect'],
+  ['gen-connect-proposal', 'wb20-20-mesh-gen-connect-proposal'],
+  ['gen-connect-separate', 'wb20-21-mesh-gen-connect-separate'],
 ];
 
 const browser = await puppeteer.launch({
@@ -83,8 +87,11 @@ for (const [id, file] of SHAPES) {
   const genTag = info.gen
     ? ` gen{seed=${info.gen.seed},vértices=${info.gen.vertexCount},rejeitados=${info.gen.rejected},área=${info.gen.areaSqMeters.toFixed(1)}}`
     : '';
+  const pairTag = info.pair
+    ? ` pair{gap=${info.pair.gapMeters},regiões=${info.pair.regions},avaliados=${info.pair.adaptation?.evaluated ?? 0},ligados=${info.pair.adaptation?.executed ?? 0},propostas=${info.pair.adaptation?.proposed ?? 0},separadas=${info.pair.adaptation?.keptSeparate.length ?? 0}}`
+    : '';
   console.log(
-    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%${genTag}`,
+    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%${genTag}${pairTag}`,
   );
 }
 
