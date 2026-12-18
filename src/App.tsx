@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Wb20Viewer } from './wb20/Wb20Viewer';
+import { Wb20MeshPreview } from './wb20/Wb20MeshPreview';
 import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
@@ -45,11 +46,14 @@ const INITIAL_HUD: GameHudState = {
  * editor. `/?wb20=1[&scenario=…]` → instrumento; resto → jogo inalterado.
  */
 export default function App() {
-  if (
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('wb20') === '1'
-  ) {
-    return <Wb20Viewer />;
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('wb20') === '1') {
+      const mesh = params.get('mesh');
+      // Round 4.2: preview3D das paredes (malha real dos construtores);
+      // sem `mesh` → visualizador de topologia como até agora.
+      return mesh ? <Wb20MeshPreview initialShape={mesh} /> : <Wb20Viewer />;
+    }
   }
   return <GameApp />;
 }
