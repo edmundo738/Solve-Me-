@@ -34,9 +34,20 @@
  *     documentado — exige split de outline (futura rodada), não é
  *     escondida.
  *
- *  4. A identificação é GEOMÉTRICA sobre os planos (a topologia DCEL
- *     continua a autoridade lógica da adjacência); sobreposição de
- *     sólidos coincidentes é entrada inválida (o DCEL não a produz).
+ *  4. IDENTIDADE LÓGICA ANTES DA COINCIDÊNCIA (Round4.3.1, revisão do
+ *     dono): **a coincidência geométrica em XZ NÃO prova ligação
+ *     topológica.** Duas estruturas suspensas em CAMADAS DCEL diferentes
+ *     podem ter contornos coincidentes em XZ sem serem vizinhas — as
+ *     paredes dessas regiões NUNCA são suprimidas entre si. Regra:
+ *       - mesmo `layer` (camada DCEL do plano) E
+ *       - (opcional) oráculo de adjacência do chamador
+ *         (`options.isAdjacent`) — a topologia DCEL continua a
+ *         AUTORIDADE: a montagem nunca importa o kernel; quando o
+ *         chamador tem o DCEL, consulta-a EXPLICITAMENTE sem duplicar
+ *         autoridade. Sem oráculo, a igualdade de `layer` (proveniência
+ *         DCEL já presente no plano) é a identidade mínima.
+ *     Sobreposição de sólidos na mesma camada continua inválida (o DCEL
+ *     não a produz); a primeira correspondência vence (determinística).
  *
  * Comportamento do buffer:
  *  - devolve `SideWallData` (contrato existente — sem mudar contratos);
@@ -51,7 +62,7 @@
  * Âmbito4.3 (proprietário): NÃO faz geração orgânica, erosão nem
  * adaptação automática por proximidade (Round4.4/4.5).
  */
-import type { PlatformPlan, Vec2XZ } from './contracts';
+import type { PlatformPlan, RegionId, Vec2XZ } from './contracts';
 import type { SideWallData } from './meshContracts';
 import {
   emitWallSegment,
@@ -114,8 +125,24 @@ function exposedSpans(
  * aplicando a regra de fronteiras acima. `plans` na ordem determinística
  * do chamador (a primeira correspondência vence — entradas coincidentes
  * são inválidas e não são produzidas pelo DCEL).
+ *
+ * Round4.3.1: `options.isAdjacent` permite consultar a adjacência
+ * DCEL EXPLICITAMENTE (autoridade do chamador — a montagem não importa
+ * o kernel). Sem oráculo, a identidade mínima é a igualdade de `layer`.
  */
-export function assembleSideWalls(plans: readonly PlatformPlan[]): SideWallData {
+export interface AssemblyOptions {
+  /**
+   * Oráculo de adjacência lógica (tipicamente o DCEL do `WorldKernel`).
+   * `false` impede a supressão mesmo com coincidência geométrica e
+   * mesma camada — a topologia manda, não as coordenadas.
+   */
+  isAdjacent?: (a: RegionId, b: RegionId) => boolean;
+}
+
+export function assembleSideWalls(
+  plans: readonly PlatformPlan[],
+  options?: AssemblyOptions,
+): SideWallData {
   if (plans.length === 0) {
     throw new Error('Assembly: nenhum plano para montar');
   }
@@ -126,13 +153,11 @@ export function assembleSideWalls(plans: readonly PlatformPlan[]): SideWallData 
 
   // ── segmentos de todos os anéis (com acumulados de UV por anel) ──
   const segs: SegRef[] = [];
-  const cumPerRing: Float64Array[] = [];
   for (let e = 0; e < prepped.length; e++) {
     const { rings } = prepped[e];
     for (let r = 0; r < rings.length; r++) {
       const { role, ring } = rings[r];
       const cum = ringCumLengths(ring);
-      cumPerRing.push(cum);
       const materialRight = ringMaterialRight(role, signedAreaXZ(ring));
       for (let i = 0; i < ring.length; i++) {
         const j = (i + 1) % ring.length;
@@ -145,10 +170,19 @@ export function assembleSideWalls(plans: readonly PlatformPlan[]): SideWallData 
   }
 
   // ── classificação: casar fronteiras partilhadas (inverted match) ──
+  // Round4.3.1: coincidência XZ NÃO basta — identidade lógica primeiro:
+  // mesmo `layer` (camada DCEL do plano) e, se existir, o oráculo de
+  // adjacência do chamador (autoridade DCEL consultada, não duplicada).
   const partner: Array<SegRef | null> = segs.map(() => null);
   for (let s = 0; s < segs.length; s++) {
     for (let t = 0; t < segs.length; t++) {
       if (segs[t].entry === segs[s].entry) continue; // nunca consigo próprio
+      const planS = prepped[segs[s].entry].plan;
+      const planT = prepped[segs[t].entry].plan;
+      if (planS.layer !== planT.layer) continue; // camadas distintas nunca casam
+      if (options?.isAdjacent && !options.isAdjacent(planS.regionId, planT.regionId)) {
+        continue; // a topologia diz que não são vizinhas
+      }
       if (isReversedMatch(segs[s], segs[t])) {
         partner[s] = segs[t];
         break; // primeira correspondência (ordem determinística)
