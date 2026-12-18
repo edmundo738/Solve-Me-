@@ -556,7 +556,8 @@ describe('R4.8 · Falhas explícitas para geometrias não suportadas (Round 4.1.
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.reason).toBe('INVALID_INPUT');
 
-    // bowtie: áreas se cancelam → área nula → rejeitado na validação
+    // bowtie: auto-intersecta-se (a área até cancela, mas a SIMPLICIDADE
+    // é verificada primeiro — Round 4.1.3)
     const bowtie: Vec2XZ[] = [
       { x: 0, z: 0 },
       { x: 2, z: 2 },
@@ -824,5 +825,88 @@ describe('R4.9 · Validação topológica de entrada (Round 4.1.2)', () => {
       ],
     ]);
     expect(ok.ok).toBe(true);
+  });
+});
+
+describe('R4.10 · Contactos topológicos furo↔exterior (Round 4.1.3)', () => {
+  /** U com escavação em V até (3,3) — vértice exterior. */
+  const NOTCH_OUTER: Vec2XZ[] = [
+    { x: 0, z: 0 },
+    { x: 6, z: 0 },
+    { x: 6, z: 6 },
+    { x: 4, z: 6 },
+    { x: 3, z: 3 },
+    { x: 2, z: 6 },
+    { x: 0, z: 6 },
+  ];
+  /** Furo cuja aresta inferior (z=3, x∈[1,5]) é pousada pela ponta (3,3). */
+  const TOUCH_HOLE: Vec2XZ[] = [
+    { x: 1, z: 3 },
+    { x: 5, z: 3 },
+    { x: 5, z: 5 },
+    { x: 1, z: 5 },
+  ];
+
+  it('vértice exterior no interior de aresta do furo → INVALID_INPUT (e invertido)', () => {
+    // a ponta (3,3) pousa na aresta inferior do furo — sem cruzamento
+    // próprio: edgeBlocks sozinho NÃO deteta (a brecha da Round 4.1.2)
+    const r = triangulatePolygonWithHoles(NOTCH_OUTER, [TOUCH_HOLE]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toBe('INVALID_INPUT');
+      expect(r.explain).toContain('toca o anel exterior');
+      expect(r.explain).toContain('vértice exterior');
+      expect(r.indices).toEqual([]); // nenhuma triangulação parcial
+      expect(r.vertices).toEqual(NOTCH_OUTER); // geometria original
+    }
+
+    // o mesmo caso com as orientações dos anéis invertidas
+    const rInv = triangulatePolygonWithHoles(
+      [...NOTCH_OUTER].reverse(),
+      [[...TOUCH_HOLE].reverse()],
+    );
+    expect(rInv.ok).toBe(false);
+    if (!rInv.ok) {
+      expect(rInv.reason).toBe('INVALID_INPUT');
+      expect(rInv.explain).toContain('toca o anel exterior');
+      expect(rInv.indices).toEqual([]);
+      expect(rInv.vertices).toEqual([...NOTCH_OUTER].reverse());
+    }
+  });
+
+  it('contacto tangencial vértice-a-canto → INVALID_INPUT', () => {
+    // a ponta (3,3) da escavação toca o CANTO (3,3) do furo
+    const cornerHole: Vec2XZ[] = [
+      { x: 3, z: 3 },
+      { x: 3, z: 1 },
+      { x: 5, z: 1 },
+      { x: 5, z: 3 },
+    ];
+    const r = triangulatePolygonWithHoles(NOTCH_OUTER, [cornerHole]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.reason).toBe('INVALID_INPUT');
+      expect(r.explain).toContain('toca o anel exterior');
+      expect(r.indices).toEqual([]);
+      expect(r.vertices).toEqual(NOTCH_OUTER);
+    }
+  });
+
+  it('controlo válido: mesmo U com furo sem contacto — pontes continuam a funcionar', () => {
+    const holeOk: Vec2XZ[] = [
+      { x: 1, z: 1 },
+      { x: 5, z: 1 },
+      { x: 5, z: 2 },
+      { x: 1, z: 2 },
+    ];
+    const r = triangulatePolygonWithHoles(NOTCH_OUTER, [holeOk]);
+    // exterior33 − furo4 =29 — bateria completa (área, ∩furos, sobreposição)
+    assertUnitTriangulation(r, 33 - 4, [holeOk], 'U com furo válido');
+    expectDeterministic(NOTCH_OUTER, [holeOk], 'U com furo válido');
+
+    // regressão das pontes: o donut clássico continua a triangular
+    const rd = triangulatePolygonWithHoles(DONUT_OUTER, [DONUT_HOLE]);
+    assertUnitTriangulation(rd, 84, [DONUT_HOLE], 'donut pós-4.1.3');
+    expectDeterministic(DONUT_OUTER, [DONUT_HOLE], 'donut pós-4.1.3');
   });
 });
