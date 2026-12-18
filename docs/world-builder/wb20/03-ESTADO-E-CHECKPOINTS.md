@@ -1028,3 +1028,70 @@ caso; testes exigiam `planPlatform` cru na ponte (semanticFamily
 - Proposta pendente não sobrevive a remoção da região (limpeza) — correto,
   mas sem re-proposição automática.
 - `shapeGenerator` não gera sulcos/concavidades dirigidas (fora do âmbito).
+
+---
+
+## ROUND 4.6 — Construção de estruturas maiores · CONCLUÍDA
+
+> Roteiro (L17): *"Combinar várias regiões em superfícies coerentes,
+> contornos reconstruídos, transições geométricas."* **Executada, testada
+> (11 adversariais) e demonstrada visualmente** (captura wb20-22).
+
+### O que passou a existir
+
+- `buildStructureReport(topology, seed, plan?)` (`src/wb20/structure.ts`,
+  módulo puro de LEITURA — o DCEL continua autoridade) + wrapper público
+  `kernel.structureOf(regionId)`.
+- **Estrutura** = componente conexo por ARESTA (`findEdgeNeighbors` — toque
+  em vértice NÃO combina, regra4.3): peças + pontes combinadas.
+- **Contorno reconstruído**: arestas que aparecem exatamente UMA vez entre
+  os membros (costuras contam2 e ficam de fora) → caminhamento
+  determinístico (menor chave, rotação estável) → anéis ordenados por
+  |área| (exterior + buracos/vazios encerrados). Pinça (grau>1 num vértice
+  de contorno) → `valid:false` declarado, nunca silêncio.
+- **Transições geométricas**: cada ponte reporta `aId/bId/Δh`.
+- **Coerência de superfícies**: todos os membros com plano (wrapper do
+  kernel resolve material da ocupação lógica); `areaDelta = membros −
+  contorno ≈ 0` (o vazio encerrado desconta nos DOIS lados — métrica
+  honesta de deteção de incoerência).
+
+### Bugs encontrados (com teste vermelho antes)
+
+1. **Limite exato do auto perdido por FP**: `1.0 − 0.7 = 0.30000000000000004
+   > 0.3` → par no limiar caía em PROPOSTA. Corrigido com `AUTO_EPS_M=1e-9`
+   no gate, nas mensagens e na escolha de espécie da proposta.
+2. **`ringC0` colapsado**: `.map(p => ({x: cb.x + …}))` esqueceu `+ p.x` —
+   todos os vértices de C iguais → `DEGENERATE_EDGE` na captura. (Tradução
+   pura preserva arestas; o erro era meu, não do gerador.)
+
+### Lição de geometria (registrada)
+
+Pontes do par mais próximo são **faixas estreitas (~1×1 m), não preenchem
+a fenda toda** — comportamento honesto do `bridgeOutlines` (ancorado no par
+mais próximo + slide). Consequência bonita:3 peças com3 pontes1×1 SELARAM
+um bolso central → **o contorno reconstruído saiu com2 anéis naturalmente**
+(161.5 − 8.5 = 153 = soma dos membros). Teste `vazio encerrado` prova isso.
+
+### Evidência
+
+- `structure.test.ts` — **11 its**: dois QUADs→1 estrutura · cadeia3→5
+  membros/2 transições/área50 · isolado · estruturas distintas (sem
+  vazamento) · furo→2 anéis · **vazio encerrado→2 anéis/153 m²** ·
+  determinismo byte-equal · **formas GERADAS (4.4) integradas** · Δh0.3 no
+  limite do auto · void→`valid:false` com motivo · **vértice não combina**.
+- Gates: **tsc0 · wb20 157/157 · full 322/323 (só system3) · build 906ms**.
+- **Captura wb20-22** (`?wb20=1&mesh=gen-connect-chain`): cadeia de3 formas
+  geradas (seeds7/42/1337) +2 pontes automáticas + **contorno âmbar
+  desenhado sobre a cena**; HUD: `5 membros (3+2) · contorno1 anel ·
+  148.6 m² (membros148.6) · costuras4 · transições2 (Δh0,0) · VÁLIDA`;
+  `pageerrors: none`.
+
+### Limitações declaradas (para rondas futuras)
+
+- **Re-avaliação de pontes ao editar/remover peças = Round4.7**.
+- Pinça de contorno (dois membros encostados só num vértice DENTRO de uma
+  estrutura) → relatório inválido declarado; não há resolução automática.
+- Rampa/degrau com Δh>1.5 continua fora (espécie `extension` só como
+  proposta); sem transições construídas automaticamente acima do auto.
+- Contorno não é reutilizado ainda em colisão/personagem (fica para o
+  slice).
