@@ -525,6 +525,38 @@ describe('R4.11 · Paredes laterais — adversariais (E)', () => {
     expect(() =>
       buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: Infinity, topY: Infinity })),
     ).toThrow(/elevação não finita/);
+    // Round 4.2.1 (fecho): finitos em Float64 podem transbordar na
+    // SUBTRAÇÃO ou converter-se em Infinity em Float32 — validado antes
+    // de qualquer alocação/conversão de buffer.
+    // (a) topY e baseY finitos e representáveis, mas a diferença NÃO:
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: -3e38, topY: 3e38 })),
+    ).toThrow(/altura calculada não representável em Float32/);
+    // (b) elevação finita mas acima do alcance Float32 (→ Infinity no buffer):
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: 0, topY: 1e300 })),
+    ).toThrow(/elevação fora do alcance Float32/);
+    // (c) coordenada finita em Float64, mas → Infinity em Float32:
+    expect(() =>
+      buildSideWalls(
+        makePlan([
+          { x: 0, z: 0 },
+          { x: 1e300, z: 0 },
+          { x: 1e300, z: 1 },
+        ]),
+      ),
+    ).toThrow(/coordenada fora do alcance Float32/);
+    // (d) perímetro (u acumulado das UVs) acima do alcance Float32:
+    expect(() =>
+      buildSideWalls(
+        makePlan([
+          { x: 0, z: 0 },
+          { x: 2e38, z: 0 },
+          { x: 2e38, z: 2e38 },
+          { x: 0, z: 2e38 },
+        ]),
+      ),
+    ).toThrow(/perímetro do exterior não representável em Float32/);
   });
 
   it('contrato: instância SideWallBuilder.build(plan) funciona e é estável', () => {

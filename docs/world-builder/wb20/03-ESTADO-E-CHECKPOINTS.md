@@ -759,3 +759,16 @@ Ear Clipping intocado · `TriangulationResult` intocado · `PlatformPlan` intoca
 
 ###6. Estado final Round 4.2.1
 Robustez fechada: elevações não finitas rejeitadas com throw explícito; preview falha de forma compreensível; o limite das paredes duplicadas está **testado e registado** como limite conhecido (Round4.3 é que o resolve). **Agenda:** revisão do4.2+4.2.1 → **Round4.3 Conexões geométricas** →4.4 geração →4.5 adaptação →4.6 estruturas →4.7 validação3D → vertical slice jogável.
+
+###7. FECHO da Round 4.2.1 — brecha final do dono (subtração/Float32)
+O dono encontrou, após revisão, o último detalhe: `height = topY - baseY` pode transbordar para `Infinity` mesmo com ambos finitos, e o `Float32Array` converte finitos grandes em `Infinity`. **Correção (sem ampliar âmbito):**
+- `FLOAT32_MAX = 3.4028234663852886e38` (constante documentada);
+- **elevação**: alcance Float32 verificado após a finitude (ex.: `topY=1e300` → `elevação fora do alcance Float32`);
+- **altura calculada**: `height` validada (finita E ≤ Float32) ANTES de qualquer alocação (ex.: `±3e38 →6e38` → `altura calculada não representável em Float32`);
+- **coordenadas dos anéis**: finitude + alcance Float32 (`1e300` → `coordenada fora do alcance Float32`);
+- **perímetro por anel** (fonte do `u` acumulado das UVs) validado na passe1, antes dos buffers (`2e38×4` → `perímetro do exterior não representável em Float32`).
+**Testes:**4 asserções adversariais novas no bloco de inválidas (a–d acima) — **sideWall12/12**.
+**Gates do fecho:** tsc0 · wb20 **102/102** · full **267/268** (só `system3`, inalterado) · build **992 ms** · smoke **3/3,0 erros**.
+
+###8. Round 4.2.1 — ENCERRADA
+Revisão do dono: "praticamente aprovada" + esta última verificação concluída. **Próxima: Round4.3 — Conexões geométricas** com a pergunta-guia: *quando duas regiões partilham fronteira, como construímos uma geometria única e coerente, sem paredes internas duplicadas?* — e a regra preservada: **não esconder paredes duplicadas; estabelecer uma regra geométrica correcta para a montagem de regiões, fundação do resto do World Builder.** (Itens: identificação de arestas partilhadas; eliminação de paredes internas; preservação das exteriores; diferenças de elevação; preservação de furos/vazios/fronteiras lógicas; testes com2,3 e várias regiões. Sem geração orgânica/erosão/adaptação por proximidade.)

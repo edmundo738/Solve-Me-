@@ -42,6 +42,13 @@ import type { SideWallBuilder, SideWallData } from './meshContracts';
 /** Comprimento abaixo do qual um "segmento" é degenerado (duplicado). */
 const SEGMENT_EPS = 1e-12;
 
+/**
+ * Máximo representável em Float32 (Round 4.2.1, fecho): um número finito
+ * em Float64 acima deste valor converter-se-ia em `Infinity` DENTRO dos
+ * buffers — todos os valores escritos são validados ANTES da conversão.
+ */
+const FLOAT32_MAX = 3.4028234663852886e38;
+
 /** Área assinada no plano XZ (positiva = CCW no papel). */
 function signedAreaXZ(ring: readonly Vec2XZ[]): number {
   let sum = 0;
@@ -57,6 +64,12 @@ function assertFiniteRing(ring: readonly Vec2XZ[], label: string): void {
   for (const p of ring) {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) {
       throw new Error(`SideWallBuilder: coordenada não finita em ${label} (${p.x}, ${p.z})`);
+    }
+    if (Math.abs(p.x) > FLOAT32_MAX || Math.abs(p.z) > FLOAT32_MAX) {
+      // finito em Float64 mas → Infinity ao escrever em Float32Array
+      throw new Error(
+        `SideWallBuilder: coordenada fora do alcance Float32 em ${label} (${p.x}, ${p.z})`,
+      );
     }
   }
 }
@@ -80,9 +93,23 @@ function buildSideWallData(plan: PlatformPlan): SideWallData {
       `SideWallBuilder: elevação não finita (topY=${topY}, baseY=${baseY})`,
     );
   }
+  if (Math.abs(topY) > FLOAT32_MAX || Math.abs(baseY) > FLOAT32_MAX) {
+    throw new Error(
+      `SideWallBuilder: elevação fora do alcance Float32 (topY=${topY}, baseY=${baseY})`,
+    );
+  }
   if (!(topY > baseY)) {
     throw new Error(
       `SideWallBuilder: elevação inválida (topY=${topY} deve ser > baseY=${baseY})`,
+    );
+  }
+  // Round 4.2.1 (fecho): topY e baseY podem ser FINITOS e ainda assim a
+  // SUBTRAÇÃO transbordar (ex.: ±3e38 →6e38 > Float32). A altura é um
+  // valor que será escrito nos buffers — validada ANTES de qualquer alocação.
+  const height = topY - baseY;
+  if (!Number.isFinite(height) || height > FLOAT32_MAX) {
+    throw new Error(
+      `SideWallBuilder: altura calculada não representável em Float32 (topY−baseY=${height})`,
     );
   }
   if (outerRing.length < 3) {
@@ -106,19 +133,27 @@ function buildSideWallData(plan: PlatformPlan): SideWallData {
     }
   }
 
-  const height = topY - baseY;
-
-  // ── passe1: contagem determinística (alocação única) ──
+  // ── passe1: contagem determinística + perímetros (alocação única) ──
+  // Round 4.2.1 (fecho): o `u` das UVs é comprimento acumulado — o
+  // perímetro total de cada anel é validado ANTES de alocar/escrever.
   let segmentTotal = 0;
   const segmentCounts: number[] = [];
-  for (const { ring } of rings) {
+  for (const { ring, label } of rings) {
     let count = 0;
+    let perimeter = 0;
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i];
       const b = ring[(i + 1) % ring.length];
       const dx = b.x - a.x;
       const dz = b.z - a.z;
-      if (Math.hypot(dx, dz) > SEGMENT_EPS) count++;
+      const len = Math.hypot(dx, dz);
+      if (len > SEGMENT_EPS) count++;
+      perimeter += len;
+    }
+    if (!Number.isFinite(perimeter) || perimeter > FLOAT32_MAX) {
+      throw new Error(
+        `SideWallBuilder: perímetro do ${label} não representável em Float32 (${perimeter})`,
+      );
     }
     segmentCounts.push(count);
     segmentTotal += count;
