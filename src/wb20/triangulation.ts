@@ -223,6 +223,31 @@ function findBridge(
         }
       }
       if (blocked) continue;
+      // Round 4.1.3 — contacto pontual INDEVIDO: vértice de qualquer
+      // fronteira pousado no INTERIOR da ponte (os EXTREMOS M e V são
+      // legítimos — são os pontos de ligação da própria ponte)
+      let grazed = false;
+      for (const [a, b] of ringEdges) {
+        if (
+          (!samePoint(a, M) && !samePoint(a, V) && pointOnSegment(a, M, V)) ||
+          (!samePoint(b, M) && !samePoint(b, V) && pointOnSegment(b, M, V))
+        ) {
+          grazed = true;
+          break;
+        }
+      }
+      if (!grazed) {
+        for (const [a, b] of allHoleEdges) {
+          if (
+            (!samePoint(a, M) && !samePoint(a, V) && pointOnSegment(a, M, V)) ||
+            (!samePoint(b, M) && !samePoint(b, V) && pointOnSegment(b, M, V))
+          ) {
+            grazed = true;
+            break;
+          }
+        }
+      }
+      if (grazed) continue;
       const m = mid(M, V);
       // dentro do anel (furo fora → nunca ganha ponte)…
       if (pointRelation(m, ring) === 'out') continue;
@@ -373,8 +398,14 @@ export function triangulatePolygonWithHoles(
     indices: [],
   });
 
-  // ── validação de entrada (Round 4.1.2: TOPOLOGIA antes de qualquer ──
-  //    área, orientação ou ponte — nunca inventar geometria de lixo) ──
+  // ── validação de entrada — sequência REAL (Round 4.1.3):            ──
+  //    1) coordenadas finitas sobre a geometria RAW (antes de tudo)     ──
+  //    2) cópias preparadas (dedupe) SEM alterar a geometria original   ──
+  //    3) SIMPLICIDADE topológica (auto-intersecção) ANTES da          ──
+  //       orientação e ANTES de usar a área como critério geométrico    ──
+  //    4) orientação + área                                            ──
+  //    5) relações de contacto/contenção furo↔exterior e furo↔furo      ──
+  //    6) pontes → ear clipping                                       ──
 
   //1) coordenadas não finitas: NaN/Infinity rejeitados IMEDIATAMENTE
   for (const p of outer) {
@@ -390,51 +421,67 @@ export function triangulatePolygonWithHoles(
     }
   }
 
-  //2) exterior: vértices distintos, área, SIMPLICIDADE
+  //2)+3) exterior: cópia preparada → SIMPLICIDADE (antes de orientar
+  //      e antes de qualquer critério de área)
   const outerD = dedupe(outer);
   if (outerD.length < 3) {
     return fail('INVALID_INPUT', `exterior com ${outerD.length} vértice(s) distintos — mínimo3`);
   }
-  const normOuter = oriented(outerD, true);
-  if (Math.abs(signedArea2(normOuter)) <= AREA_EPS) {
-    return fail('INVALID_INPUT', 'anel exterior com área nula (degenerado)');
-  }
-  if (hasSelfIntersection(normOuter)) {
+  if (hasSelfIntersection(outerD)) {
     return fail(
       'INVALID_INPUT',
       'anel exterior auto-intersectado (arestas não adjacentes cruzam-se ou tocam-se)',
     );
   }
 
-  //3) furos: vértices distintos, área, SIMPLICIDADE
+  //4) orientação + área (critério geométrico — depois da topologia)
+  const normOuter = oriented(outerD, true);
+  if (Math.abs(signedArea2(normOuter)) <= AREA_EPS) {
+    return fail('INVALID_INPUT', 'anel exterior com área nula (degenerado)');
+  }
+
+  // furos: cópia → <3 → SIMPLICIDADE → orientação → área
   const prepared: { ring: Vec2XZ[]; i: number }[] = [];
   for (let i = 0; i < holes.length; i++) {
     const d = dedupe(holes[i]);
     if (d.length < 3) {
       return fail('INVALID_INPUT', `furo #${i} com menos de ${3} vértices distintos`);
     }
-    const o = oriented(d, false);
-    if (Math.abs(signedArea2(o)) <= AREA_EPS) {
-      return fail('INVALID_INPUT', `furo #${i} com área nula (degenerado)`);
-    }
-    if (hasSelfIntersection(o)) {
+    if (hasSelfIntersection(d)) {
       return fail(
         'INVALID_INPUT',
         `furo #${i} auto-intersectado (arestas não adjacentes cruzam-se ou tocam-se)`,
       );
     }
+    const o = oriented(d, false);
+    if (Math.abs(signedArea2(o)) <= AREA_EPS) {
+      return fail('INVALID_INPUT', `furo #${i} com área nula (degenerado)`);
+    }
     prepared.push({ ring: o, i });
   }
 
-  //4) furo ↔ exterior: tem de estar ESTRITAMENTE dentro — tocar a
-  //    fronteira é inválido; cruzar é inválido; estar totalmente FORO
-  //    cai no estágio de ponte → BRIDGE_NOT_FOUND (caso do R4.8)
+  //5a) furo ↔ exterior: QUALQUER contacto entre fronteiras é inválido —
+  //    validação SIMÉTRICA e completa (Round 4.1.3): vértice-do-furo na
+  //    fronteira exterior, vértice-DO-EXTERIOR na fronteira do furo
+  //    (contacto pontual sem cruzamento — a brecha da4.1.2), cruzamentos
+  //    e sobreposições colineares. Estar totalmente FORO cai no estágio
+  //    de ponte → BRIDGE_NOT_FOUND (caso do R4.8).
   for (const { ring: h, i } of prepared) {
     for (const v of h) {
       if (pointRelation(v, normOuter) === 'on') {
         return fail(
           'INVALID_INPUT',
-          `furo #${i} toca o anel exterior (tem de estar estritamente dentro)`,
+          `furo #${i} toca o anel exterior (vértice do furo na fronteira — tem de estar estritamente dentro)`,
+        );
+      }
+    }
+    // NOVO (4.1.3): vértice do EXTERIOR pousado na fronteira do furo —
+    // edgeBlocks não deteta contacto isolado vértice→interior-de-aresta
+    for (const v of normOuter) {
+      if (pointRelation(v, h) === 'on') {
+        return fail(
+          'INVALID_INPUT',
+          `furo #${i} toca o anel exterior (vértice exterior pousado na fronteira do furo)`,
         );
       }
     }
@@ -447,7 +494,7 @@ export function triangulatePolygonWithHoles(
     }
   }
 
-  //5) furo ↔ furo: cruzam → sobrepostos; tocam → tocados; contenção
+  //5b) furo ↔ furo: cruzam → sobrepostos; tocam → tocados; contenção
   //    total → aninhados (semântica de furos aninhados NÃO definida)
   for (let a = 0; a < prepared.length; a++) {
     for (let b = a + 1; b < prepared.length; b++) {
