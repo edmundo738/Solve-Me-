@@ -511,6 +511,20 @@ describe('R4.11 · Paredes laterais — adversariais (E)', () => {
     expect(() =>
       buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: 2, topY: 1 })),
     ).toThrow(/elevação inválida/);
+    // Round 4.2.1: NaN/infinito em topY ou baseY NUNCA chega à geometria
+    // (Infinity > x é verdade — a finitude tem de ser verificada PRIMEIRO)
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: 0, topY: Infinity })),
+    ).toThrow(/elevação não finita/);
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: -Infinity, topY: 1 })),
+    ).toThrow(/elevação não finita/);
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: Number.NaN, topY: 1 })),
+    ).toThrow(/elevação não finita/);
+    expect(() =>
+      buildSideWalls(makePlan([...QUAD_ASYM], [], { baseY: Infinity, topY: Infinity })),
+    ).toThrow(/elevação não finita/);
   });
 
   it('contrato: instância SideWallBuilder.build(plan) funciona e é estável', () => {
@@ -525,5 +539,78 @@ describe('R4.11 · Paredes laterais — adversariais (E)', () => {
     const w = sideWallBuilder.build(plan);
     expect(w.ringCount).toBe(2);
     assertWallIntegrity(plan, w, 'instância contrato');
+  });
+});
+
+/* ───────────── R4.12 · limite CONHECIDO da montagem multi-região ─────────────
+ * O dono (Round 4.2.1): "criar testes que identifiquem explicitamente as
+ * paredes duplicadas" e "não fingir que a continuidade já está resolvida".
+ *
+ * Duas regiões vizinhas são malhadas INDEPENDENTEMENTE: cada plano extrude
+ * a SUA aresta partilhada → duas paredes coincidentes, costas com costas.
+ * Este teste DETETA e PROVA a duplicação no estado atual. NÃO a corrige —
+ * a costura é o trabalho da Round 4.3 (conexões geométricas). Quando essa
+ * costura existir, ESTE TESTE MUDA para exigir UMA única parede na aresta
+ * partilhada (passa a falhar aqui de propósito, sinal de progresso).
+ */
+describe('R4.12 · Limite conhecido: paredes duplicadas em aresta partilhada', () => {
+  function topEdgeNormals(w: ReturnType<typeof buildSideWalls>): Map<
+    string,
+    { nx: number; nz: number }
+  > {
+    const map = new Map<string, { nx: number; nz: number }>();
+    for (let f = 0; f < w.indices.length; f += 3) {
+      const ids = [w.indices[f], w.indices[f + 1], w.indices[f + 2]];
+      // faces de topo têm2 vértices no y MAIOR da face (base =2 no menor)
+      const ys = ids.map((i) => w.positions[i * 3 + 1]);
+      const maxY = Math.max(...ys);
+      const minY = Math.min(...ys);
+      if (maxY === minY) continue; // não é face de parede vertical? (não deve ocorrer)
+      const topIds = ids.filter((i) => w.positions[i * 3 + 1] === maxY);
+      if (topIds.length !== 2) continue; // face de base (2 no y menor)
+      const a = { x: w.positions[topIds[0] * 3], z: w.positions[topIds[0] * 3 + 2] };
+      const b = { x: w.positions[topIds[1] * 3], z: w.positions[topIds[1] * 3 + 2] };
+      const key = edgeKey(a, b);
+      map.set(key, { nx: w.normals[ids[0] * 3], nz: w.normals[ids[0] * 3 + 2] });
+    }
+    return map;
+  }
+
+  it('duas regiões coladas: a aresta partilhada produz DUAS paredes opostas (detetação do limite)', () => {
+    // A e B compartilham a aresta x=4, z∈[0,4]
+    const A: Vec2XZ[] = [
+      { x: 0, z: 0 },
+      { x: 4, z: 0 },
+      { x: 4, z: 4 },
+      { x: 0, z: 4 },
+    ];
+    const B: Vec2XZ[] = [
+      { x: 4, z: 0 },
+      { x: 8, z: 0 },
+      { x: 8, z: 4 },
+      { x: 4, z: 4 },
+    ];
+    const wA = buildSideWalls(makePlan([...A]));
+    const wB = buildSideWalls(makePlan([...B]));
+    const edgesA = topEdgeNormals(wA);
+    const edgesB = topEdgeNormals(wB);
+
+    // a aresta partilhada existe na MALHA de cada região…
+    const shared = edgeKey({ x: 4, z: 0 }, { x: 4, z: 4 });
+    expect(edgesA.has(shared), 'A extrude a aresta partilhada').toBe(true);
+    expect(edgesB.has(shared), 'B extrude a aresta partilhada').toBe(true);
+
+    // …com normais OPOSTAS (costas-costas): A aponta +x (para fora de A),
+    // B aponta −x (para fora de B) — DUAS paredes onde a estrutura
+    // unida só deveria ter uma face interna ou nenhuma
+    const nA = edgesA.get(shared)!;
+    const nB = edgesB.get(shared)!;
+    const dot = nA.nx * nB.nx + nA.nz * nB.nz;
+    expect(dot, 'paredes opostas (costas-costas)').toBeLessThan(-0.99);
+    expect(nA.nx, 'A para +x').toBeCloseTo(1, 5);
+    expect(nB.nx, 'B para −x').toBeCloseTo(-1, 5);
+
+    // LIMITACESSÃO REGISTADA: continuidade entre peças NÃO está resolvida;
+    // Round4.3 (conexões geométricas) terá de costurar — ver checkpoint.
   });
 });
