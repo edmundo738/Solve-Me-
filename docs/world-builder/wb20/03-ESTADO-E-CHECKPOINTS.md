@@ -1163,3 +1163,60 @@ um bolso central → **o contorno reconstruído saiu com2 anéis naturalmente**
 - Mundo inicial do editor = demonstração fixa (2 peças + proposta).
 - `DISABLE_HMR=true` no dev server do preview: após edições de código é
   preciso REINICIAR o servidor (o watch está desligado por estabilidade).
+
+---
+
+## ROUND SLICE — Vertical Slice jogável (roteiro §3) — CONCLUÍDA
+
+**Commits**: `f09f897` (física + cenário +23 testes) · `f759527` (página
+jogável + rota + smokes + fix de ambiente).
+
+### O que passou a existir
+
+- **`src/wb20/slicePhysics.ts`** — física PURO do personagem sobre a
+  geometria real (footprint DCEL + faixa vertical): chão = maior topY
+  compatível (degraus ≤0.6 sobem a andar), paredes bloqueiam com deslizo
+  por eixos, aterrissagem nunca atravessa o piso, buraco → queda →
+  respawn honesto, salto≈1.28 m. Determinístico (teste byte-a-byte).
+- **`src/wb20/sliceScenario.ts`** — cenário REAL do WorldKernel:
+  principal gerada (seed7) + secundária (seed42) gap1 → ponte automática;
+  passagem S2↔S3 com VAZIO PROTEGIDO no meio (repulsão registada);
+  escadaria1.55/2.10/2.65 + pad0.5 + laje suspensa (camada1, top2.9);
+  **checklist das9 capacidades avaliada de verdade** (detalhe por item) +
+  `simulateTraverse` + `solidsFromKernel`.
+- **`src/wb20/Wb20Slice.tsx`** — página JOGÁVEL: WASD/setas + Espaço +
+  R, física a cada frame, câmara segue, HUD vivo, checklist9/9 ao vivo
+  (os mesmos checks dos testes), `__wb20slice` para validação.
+- **Rota** `?wb20=slice` (portal/editor/**jogo**/slice) + link em
+  destaque no portal; sequência do portal:4.7→done, slice→current.
+- **Smokes permanentes**: `tools/smoke-wb20-slice.mjs` (gameplay:
+  W1s>0.5m, salto, checklist, screenshot) + gate4.7 continuou a passar.
+
+### Evidência (tudo executado, nada declarado sem correr)
+
+- **Testes**: slicePhysics **10/10** · sliceScenario **13/13** ·
+  wb20 **183/183** · full **348/349** (única falha = system3 pré-existente).
+- **Browser real**: checklist9/9 no DOM · spawn no chão (y=1) ·
+  **W1s = +4.57 m** (≈ moveSpeed4.5) · salto `grounded=false y1.67` ·
+  zero pageerrors · captura **wb20-27**.
+- Gates: **tsc0 · build895ms · smoke-4.7 exit0 · smoke-slice PASSOU**.
+
+### Correções encontradas pelos próprios testes
+
+1. **Check `geometria` contava planos contra TODAS as regiões** — o vazio
+   protegido devolve `REGION_NOT_SOLID` por design (não-material). Passa
+   a contar só as sólidas (10/10, não10/11).
+2. **Salto perdia gravidade no mesmo tick** — jump passou para depois da
+   integração (velocidade cheia no tick do salto).
+3. **Ambiente**: @sparticuz/chromium só define `LD_LIBRARY_PATH` na
+   primeira extração — com `/tmp/chromium` já extraído, o binário morria
+   sem `libnspr4` (até o smoke4.7 falhava). Fix `??=` em4 scripts.
+
+### Limitações declaradas
+
+- A travessia automática precisou de **3 saltos-de-emergência** (há
+  degraus/ressaltos na ponte) — funciona, mas o caminho ideal seria
+  plano; polimento futuro (alinhamento de elevação da ponte).
+- Sem arrastar vértices / editar elevação (mesmas limitações da4.7).
+- Colisão lateral usa footpoint (sem raio do corpo) — cápsula visível é
+  mais larga que a colisão em ±0.1 m.
