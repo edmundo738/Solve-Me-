@@ -4,6 +4,8 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Wb20Viewer } from './wb20/Wb20Viewer';
+import { Wb20MeshPreview } from './wb20/Wb20MeshPreview';
 import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
@@ -38,7 +40,25 @@ const INITIAL_HUD: GameHudState = {
   roomCompletedBanner: false,
 };
 
+/**
+ * Gate WB20 (Q-001 — standalone): o visualizador de topologia roda NA
+ * aplicação real, sob os contratos da arquitura principal, sem tocar no
+ * editor. `/?wb20=1[&scenario=…]` → instrumento; resto → jogo inalterado.
+ */
 export default function App() {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('wb20') === '1') {
+      const mesh = params.get('mesh');
+      // Round 4.2: preview3D das paredes (malha real dos construtores);
+      // sem `mesh` → visualizador de topologia como até agora.
+      return mesh ? <Wb20MeshPreview initialShape={mesh} /> : <Wb20Viewer />;
+    }
+  }
+  return <GameApp />;
+}
+
+function GameApp() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
 

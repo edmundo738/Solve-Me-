@@ -129,3 +129,146 @@ Depois: **registry de features com "cada colocação tem uma razão" + um valida
 ---
 
 **Estado:** estudo concluído; fontes primárias clonadas para `/tmp/tsc` (não persiste — repo é a fonte); documento workspace-only, como o delta doc, para moveres para `docs/world-builder-research` quando quiseres.
+---
+
+## 10 — Segunda ronda de investigação: algoritmos complementares e motores de referência
+
+**Data:** 17 de dezembro de 2026  
+**Natureza:** investigação documental e leitura estática de código. Esta secção amplia a investigação anterior; não altera decisões de arquitetura nem declara qualquer biblioteca integrada.
+
+### 10.1. Correção de enquadramento: as técnicas não são substitutas
+
+O World Builder não deve ser reduzido a WFC. As referências desta ronda cobrem problemas diferentes:
+
+| Família | Problema que resolve | Papel possível no Solve-Me |
+|---|---|---|
+| WFC / CSP | Selecionar estados/módulos que respeitam compatibilidade e restrições | Resolver domínios de módulos nos Generation Slots |
+| Graph topology | Representar os espaços e as ligações sem grelha retangular obrigatória | Adaptar a rede de slots à topologia derivada do DCEL |
+| MarkovJunior / reescrita | Transformar padrões por regras ordenadas, em fases e com inferência | Crescimento e transformação macro: caminhos, cavidades, estruturas e sequências |
+| Shape Grammars / L-Systems | Subdividir e expandir uma forma em subcomponentes hierárquicos | Construção interna de assets: plataforma, ponte, edifício, suportes e detalhes |
+| Cellular Automata / Blue Noise | Simular processos locais e distribuição espacial | Erosão simplificada, vegetação, desgaste, densidade e variação |
+| Marching Cubes / Dual Contouring | Converter campos/volumes em superfícies contínuas | Extração de geometria visual, quando a representação for um campo/volume |
+| Compute shaders / WebGPU | Executar muitas operações semelhantes em paralelo | Campos, simulações e atualização em massa; não substitui automaticamente um solver de grafo |
+
+Estas técnicas podem colaborar no mesmo pipeline, mas não devem ser fundidas numa única caixa chamada «gerador procedural».
+
+### 10.2. Referências prioritárias — grafos, WFC e interfaces
+
+#### DeBroglie — BorisTheBrave/DeBroglie
+
+- Repositório: https://github.com/BorisTheBrave/DeBroglie
+- Licença declarada: MIT.
+- Linguagem: C#.
+- Elementos de código efetivamente inspecionados: `GraphTopology`, `MeshTopologyBuilder`, `GraphAdjacentModel`, `ITopology`, `ConnectedConstraint`, `PathSpec`, `TilePropagatorOptions` e testes de grafo.
+- Capacidades: topologia de grafo, adjacências com rótulos de aresta, frequências/pesos, seleção por entropia mínima, backtracking/backjump e restrições não locais. Inclui uma restrição de conectividade de caminhos.
+
+**Importância para WB20:** é a referência WFC mais próxima da ideia de resolver sobre um grafo de espaços em vez de assumir uma matriz X×Y. O `GraphTopology` representa nós e vizinhos por relações; o `GraphAdjacentModel` define compatibilidade por etiquetas de aresta.
+
+**Limitação que não deve ser escondida:** o `MeshTopologyBuilder` observado rejeita topologias que não sejam `Cartesian2d` e foi concebido para quatro direções. A enumeração de direções da biblioteca também é finita. Portanto, DeBroglie não é, sem adaptação, um adaptador universal para qualquer face DCEL com número arbitrário de arestas. Para o Solve-Me seria necessário testar um adaptador de slots/portas ou uma abstração própria que preserve a identidade e orientação de cada porta. Não assumir que basta passar o DCEL à biblioteca.
+
+#### TownBuilder — eliemichel/TownBuilder
+
+- Repositório: https://github.com/eliemichel/TownBuilder
+- Projeto Unity, licença MIT; reprodução experimental/educativa, não o código proprietário do Townscaper.
+- Observações confirmadas por leitura de código: coordenadas axiais hexagonais, malha triangular subdividida e reorganizada em quads, relaxamento/squarify, estrutura dual para slots WFC, classificação de ocupação pelos oito cantos e deformação de módulos por cage/Mean Value Coordinates.
+- Valor para WB20: separar malha espacial, espaços de geração e módulos; classificar módulos pela geometria que têm de preencher; adaptar o mesmo asset a espaços distintos.
+- Limites: o modelo de ocupação de oito cantos, a malha quad-dominant e o XWFC de classes não são universais. A representação de candidatos usa um `ulong` e impõe limite de dimensão. O comportamento de saída quando o solver não terminou merece validação própria; não assumir que um estado parcial é uma escolha resolvida.
+
+#### MesoGen — eliemichel/MesoGen
+
+- Repositório: https://github.com/eliemichel/MesoGen
+- Projeto de investigação associado à SIGGRAPH 2023; licença MIT indicada no projeto.
+- Código observado: `MeshSlotTopology`, `GraphAdjacentModel` equivalente no solver, interfaces de aresta partilhadas, perfis/CSG 2D, caminhos internos e superfícies sweep, solver com backtracking e mecanismo de sugestão de módulo ausente.
+- Valor para WB20: as interfaces são contratos geométricos e semânticos, não apenas cores ou etiquetas. A peça deve declarar que perfil partilha com a vizinha; a continuidade é tratada na interface.
+- Limite: a implementação examinada usa uma macrosuperfície quad e quatro relações laterais; não prova suporte pronto para qualquer polígono DCEL.
+
+### 10.3. MarkovJunior e reescrita de padrões
+
+#### MarkovJunior — mxgmn/MarkovJunior
+
+- Repositório: https://github.com/mxgmn/MarkovJunior
+- Licença MIT. README apresenta uma linguagem probabilística de regras de reescrita e inferência por propagação de restrições, com 153 exemplos.
+- O programa é uma sequência ordenada de regras. Em cada execução procura a primeira regra com correspondências, escolhe uma correspondência e aplica a reescrita. A inferência pode restringir o estado futuro e procurar sequências de regras que liguem estados observados.
+- Exemplos incluem labirintos, caminhos, dungeons, arquitetura e modelos 2D/3D.
+
+**Papel possível no Solve-Me:** descrever fases de evolução macro (por exemplo: preparar uma massa de terreno → definir uma rota → criar passagens → acrescentar estruturas), ou inferir uma sequência que alcance um objetivo. Não substituir WFC de interfaces locais nem ser tratado como um motor de meshes.
+
+#### MarkovJuniorWeb — Yuu6883/MarkovJuniorWeb
+
+- Repositório: https://github.com/Yuu6883/MarkovJuniorWeb
+- Port TypeScript que corre no browser e Node; inclui renderização isométrica, árvore de nós e exportação `.vox`.
+- O `package.json` declara MIT, mas não foi encontrado um ficheiro LICENSE na raiz analisada. Antes de reutilizar/distribuir código, verificar os avisos e licenças de todos os componentes.
+- Não é um motor WebGPU. O projeto inclui renderização web e experimentação com WebAssembly; isso não equivale a executar a lógica WFC/Markov em WebGPU.
+
+#### MarkovJunior-unity-lib — giollord/MarkovJunior-unity-lib
+
+- Repositório: https://github.com/giollord/MarkovJunior-unity-lib
+- Licença MIT; inclui variantes de biblioteca .NET, Unity e Godot.
+- O README esclarece que não possui GUI nem comportamento de interação com o mundo e não instancia assets automaticamente: recebe texturas, XML ou dados `.vox` e devolve resultados de imagem/voxels.
+- É referência de portabilidade/API e de reescrita probabilística, não um World Builder pronto.
+
+### 10.4. Shape Grammars e construção hierárquica
+
+#### ShapeML — stefalie/shapeml
+
+- Repositório: https://github.com/stefalie/shapeml
+- Licença GPL-3.0; framework C++/OpenGL com parser, interpretador e ShapeMaker.
+- Permite dividir formas, extrudir, repetir módulos e aplicar regras recursivas a fachadas, telhados, janelas e outros elementos.
+- Muito útil para estudar decomposição hierárquica de um asset; a GPL-3.0 exige revisão jurídica antes de incorporar código derivado num produto distribuído sob outra licença.
+
+#### Shape Grammar Language — cosmicpotato137/ShapeGrammarLanguage
+
+- Repositório: https://github.com/cosmicpotato137/ShapeGrammarLanguage
+- Licença MIT; package para Unity 2021.3.
+- Gramática textual com regras recursivas, parâmetros, transformações, condicionais e alternativas probabilísticas.
+- É uma implementação didática/experimental; um dos exemplos de casa medieval está marcado no próprio package como ainda não funcional. Melhor referência para estudar a linguagem e a estrutura das regras do que como sistema pronto.
+
+#### Procedural City and Bridges — salaark/shape-grammar-city
+
+- Repositório: https://github.com/salaark/shape-grammar-city
+- Código C++ para Unreal, com edifícios modulares, salas, portas/objetos, pontes, escadas e suportes.
+- O README descreve uma geração dependente de grelha/tamanho de célula.
+- Não foi encontrado um ficheiro de licença no repositório analisado. **Estudo apenas; não considerar código autorizado para reutilização.**
+
+### 10.5. WFC em Three.js, C++ e Godot
+
+| Projeto | Verificação | Utilidade real / limitação |
+|---|---|---|
+| [Fennec-hub/three-wfc](https://github.com/Fennec-hub/three-wfc) | MIT; TypeScript/Three.js. A descrição anuncia 2D/2.5D/3D, mas os ficheiros públicos da API examinada exportam `WFC2D`, com grelha rectangular e quatro lados. O README assinala WIP. | Estudar typed arrays, heap de entropia, PRNG com seed, pesos, sockets de aresta e ferramentas de visualização. Não classificar como solver de topologia poligonal 3D já pronto. |
+| [math-fehr/fast-wfc](https://github.com/math-fehr/fast-wfc) | MIT; C++17, CMake. | Referência CPU para otimização de WFC. Não é WebGPU nem vem integrado com WASM/GDExtension; qualquer port/compilação para esses destinos é trabalho próprio. |
+| [AlexeyBond/godot-constraint-solving](https://github.com/AlexeyBond/godot-constraint-solving) | MIT; Godot 4.4 no projeto atual. | CSP genérico com WFC, backtracking, multithreading, aprendizagem por exemplos positivos/negativos e pesos. O README declara que geração 3D ainda não está implementada; GridMap suporta apenas uma fatia 2D. Conectividade global de caminhos também não está incluída. |
+| [Astral-Sheep/WaveFunctionCollapse](https://github.com/Astral-Sheep/WaveFunctionCollapse) | C# para Godot 4.0, exemplos 2D/3D; licença MIT no ficheiro, mas o aviso contém placeholders `[year]` e `[fullname]`. | Estudo de um WFC 3D Godot com interfaces de algoritmo; projeto pequeno/demonstrativo. Resolver a situação do aviso de copyright antes de reutilização. |
+| [MarkusMannil/WaveFunctionCollapse3DPlugin](https://github.com/MarkusMannil/WaveFunctionCollapse3DPlugin) | MIT; plugin associado à listagem Godot 3.5 de lepungo. | Editor dock para criar regras por seis faces de objetos, selecionar objetos compatíveis e criar rotações Y; trabalha com GridMap. Útil para sockets e UX de regras, mas é Godot 3.x e grid-bound. |
+| [Mazzel — WFC 2D/3D Generator](https://godotengine.org/asset-library/asset/2473) | Listagem oficial Godot Asset Library: MIT, Tools 4.2, 2024-12-10. O código-fonte original não foi validado nesta ronda. | A listagem anuncia amostras, match radius, multithreading, análise de possibilidades e geração TileMap/GridMap 2D/3D. A afirmação de que «a geração nunca falha» é uma alegação da descrição, não uma garantia independente. Tratar como candidato para próxima leitura de código. |
+| [RodZill4/godot-procedural3d](https://github.com/RodZill4/godot-procedural3d) | MIT; addon Godot 3.x. | Salas modulares com saídas/portas orientadas, objetos em pontos configuráveis e geração de dungeons. Não é WFC, mas é referência direta para conexões de salas/portas e conteúdo interno. |
+
+**Leitura prioritária para a nossa necessidade:** DeBroglie para solver sobre grafo e restrições não locais; TownBuilder/MesoGen para dualidade slots/interfaces/deformação; MarkovJunior para reescrita faseada; ShapeML para decomposição interna de assets. Os addons Godot são experiências comparativas, não uma decisão de engine.
+
+### 10.6. WebGPU, simulação e extração de superfície
+
+#### oneirocosm/webgpu-wave-eqn
+
+- Repositório: https://github.com/oneirocosm/webgpu-wave-eqn
+- MIT; TypeScript/WGSL.
+- É uma simulação 2D de equação de ondas por diferenças finitas num grid, com paredes e interação por clique. O README descreve requisitos experimentais de browser/WebGPU.
+- É referência de dispatch/compute, dados na GPU e atualizações numéricas; **não é WFC**.
+
+#### BorisTheBrave/mc-dc
+
+- Repositório: https://github.com/BorisTheBrave/mc-dc
+- Demonstra Marching Cubes 2D/3D e Dual Contouring, acompanhado por artigos.
+- O README tem uma referência de licença CC0 malformada e não foi localizado um ficheiro LICENSE na árvore. Estudo técnico apenas até a licença ser confirmada; não copiar código.
+
+### 10.7. Novos princípios de integração para WB20
+
+1. **DCEL permanece a fonte de verdade espacial.** Nenhum solver externo passa a ser dono das regiões.
+2. **Generation Slots são uma camada derivada**, dedicada aos domínios de decisão. Cada slot tem relações/portas explícitas; pode subdividir uma região. A possibilidade de um slot abranger várias regiões fica em aberto (Q-003).
+3. **Interfaces/ports são contratos**, não apenas cores ou etiquetas: papel semântico, orientação, perfil geométrico, requisitos de altura/largura e compatibilidade.
+4. **WFC/CSP resolve as escolhas locais e as relações de portas.** Restrições globais como conectividade de caminhos devem ser expressas como constraints/validações próprias; não fingir que adjacência local garante conectividade global.
+5. **MarkovJunior pode propor uma sequência macro de transformações**; Shape Grammars podem detalhar cada asset; CA/Blue Noise podem gerar variação local. Nenhuma destas técnicas retira a autoridade ao designer.
+6. **WebGPU é opção de aceleração para operações paralelizáveis**, como campos, erosão e densidades. Não é o fundamento automático do solver de grafo/backtracking. Manter referência CPU determinística e só mover trabalho para GPU quando medição justificar.
+7. Os projetos analisados são material de estudo. Nenhum componente, código ou asset foi copiado, importado ou integrado no Solve-Me. A adoção de qualquer dependência exige auditoria técnica, licença e autorização do proprietário.
+
+### 10.8. Limites desta investigação
+
+Leitura estática dos READMEs, metadados, licenças disponíveis e ficheiros/funções referidos; não foram executados estes projetos externos, não foram compiladas portas, não foram medidos desempenhos e não se afirma compatibilidade de runtime com o Solve-Me. Quando uma licença está ausente/incompleta ou o código-fonte não foi validado, isso está explicitamente assinalado acima.

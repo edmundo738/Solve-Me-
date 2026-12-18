@@ -273,6 +273,7 @@ export const DevBuilderStudio: React.FC<DevBuilderStudioProps> = ({ onExitToGame
       } else if (e.code === 'Digit4') {
         engine.setShape('star');
       } else if (e.code === 'KeyL') {
+        // MISSÃO AUTORIDADE — bloqueia/desbloqueia a peça sob o cursor
         engine.toggleLockAtHover();
       } else if (e.code === 'Escape') {
         setPresetsMenuOpen(false);
