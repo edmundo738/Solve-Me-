@@ -1105,6 +1105,79 @@ export class WorldKernel {
   }
 
   /**
+   * Round 4.7 — edição da decisão do designer: a intenção de conexão pode
+   * mudar DEPOIS da criação (mudar de ideias é edição legítima; as regras
+   * Q-002 continuam a decidir na próxima avaliação).
+   */
+  setConnectionIntent(regionId: RegionId, intent: ConnectionIntent): OperationReport {
+    const t0 = performance.now();
+    const allBefore = this.topology.getAllRegions().map((r) => r.id);
+    const fail = (reason: string, explain: string): OperationReport =>
+      this.finish({
+        intent: 'set_connection_intent',
+        ok: false,
+        reason,
+        affected: [],
+        preserved: allBefore,
+        propagationStoppedAt: [],
+        costMs: performance.now() - t0,
+        explain,
+      });
+
+    if (!this.topology.getRegion(regionId)) {
+      return fail('NOT_FOUND', `Região "${regionId}" não encontrada — nada foi alterado.`);
+    }
+    const prev = this.connectionIntentOf(regionId);
+    this.connectionIntents.set(regionId, intent);
+    this.version++;
+    return this.finish({
+      intent: 'set_connection_intent',
+      ok: true,
+      affected: [regionId],
+      preserved: allBefore.filter((id) => id !== regionId),
+      propagationStoppedAt: [],
+      costMs: performance.now() - t0,
+      explain: `Intenção de "${regionId}": ${prev} → ${intent}. A próxima avaliação de proximidade usará esta decisão; bloqueios e proteções continuam absolutos.`,
+    });
+  }
+
+  /**
+   * Consome uma proposta da fila (sucesso da confirmação) — a fila é a
+   * memória do que aguarda decisão; confirmada deixa de aguardar.
+   * Chamado por `confirmConnectionProposal` no caminho de sucesso.
+   */
+  consumeConnectionProposal(decision: ConnectionDecision): void {
+    const before = this.pendingConnProposals.length;
+    this.pendingConnProposals = this.pendingConnProposals.filter((d) => d !== decision);
+    if (this.pendingConnProposals.length < before) this.version++;
+  }
+
+  /**
+   * Round 4.7 — recusa explícita do designer a uma proposta pendente:
+   * remove-a da fila (o par permanece SEPARADO; nada de geometria muda).
+   */
+  declineConnectionProposal(decision: ConnectionDecision): OperationReport {
+    const t0 = performance.now();
+    const allBefore = this.topology.getAllRegions().map((r) => r.id);
+    const before = this.pendingConnProposals.length;
+    this.pendingConnProposals = this.pendingConnProposals.filter((d) => d !== decision);
+    const removed = this.pendingConnProposals.length < before;
+    if (removed) this.version++;
+    return this.finish({
+      intent: 'decline_connection',
+      ok: removed,
+      reason: removed ? undefined : 'NO_PROPOSAL',
+      affected: [],
+      preserved: allBefore,
+      propagationStoppedAt: [],
+      costMs: performance.now() - t0,
+      explain: removed
+        ? `Proposta "${decision.proposal?.aId ?? '?'}↔${decision.proposal?.bId ?? '?'}" recusada pelo designer — o par mantém-se separado (nada foi construído).`
+        : 'Essa proposta já não está pendente (consumida ou limpa) — nada foi alterado.',
+    });
+  }
+
+  /**
    * Comportamento predefinido (Round 4.5): para cada par de peças
    * próximas e desconectadas (raio por omissão = limiar de proposta),
    * o sistema TENTA resolver a conexão pelas regras Q-002 — executa o

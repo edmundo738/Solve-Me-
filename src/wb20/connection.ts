@@ -702,6 +702,8 @@ export function confirmConnectionProposal(
       explain: `Confirmação recusada pelo DCEL (${res.reason ?? 'falha'}) — estruturas mantidas separadas.`,
     };
   }
+  // Sucesso → consome da fila: confirmada não fica a "aguardar decisão".
+  kernel.consumeConnectionProposal(decision);
   return {
     ...res,
     intent: 'confirm_connection',
