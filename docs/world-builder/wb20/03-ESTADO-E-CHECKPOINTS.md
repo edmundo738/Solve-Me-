@@ -772,3 +772,56 @@ O dono encontrou, após revisão, o último detalhe: `height = topY - baseY` pod
 
 ###8. Round 4.2.1 — ENCERRADA
 Revisão do dono: "praticamente aprovada" + esta última verificação concluída. **Próxima: Round4.3 — Conexões geométricas** com a pergunta-guia: *quando duas regiões partilham fronteira, como construímos uma geometria única e coerente, sem paredes internas duplicadas?* — e a regra preservada: **não esconder paredes duplicadas; estabelecer uma regra geométrica correcta para a montagem de regiões, fundação do resto do World Builder.** (Itens: identificação de arestas partilhadas; eliminação de paredes internas; preservação das exteriores; diferenças de elevação; preservação de furos/vazios/fronteiras lógicas; testes com2,3 e várias regiões. Sem geração orgânica/erosão/adaptação por proximidade.)
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.3 — CONEXÕES GEOMÉTRICAS (montagem de regiões)
+
+**Data:** 2026-12-12 · **Base:** `b586f2f` (4.2.1 fechada) · **Âmbito autorizado:** os6 itens do dono; SEM geração orgânica, erosão ou adaptação por proximidade.
+
+###1. A pergunta-guia e a regra (fundação, não maquilhagem)
+*Quando duas regiões partilham fronteira, como construímos uma geometria única e coerente, sem paredes internas duplicadas?*
+
+**REGRA GEOMÉTRICA — classificar, não esconder** (`src/wb20/regionAssembly.ts`):
+Cada segmento de fronteira de cada anel de cada plano sólido é classificado pela relação com os OUTROS planos do conjunto:
+1. **FRONTERA EXTERIOR** (sem correspondência) → parede completa. Preserva paredes exteriores, furos e **fronteiras lógicas**: vazios/regiões não sólidas não estão no conjunto → nunca casam → mantêm parede (**proximidade não é ligação** — disjuntos e contacto-só-canto provam zero supressão).
+2. **FRONTEIRA PARTILHADA** (extremidades coincidentes INVERTIDAS, `MATCH_EPS=1e-9`) → fronteira interna; a regra de elevações decide:
+   - intersecção dos intervalos `[base,top]` → material dos dois lados → **nenhuma parede**;
+   - **diferença simétrica** → só o trecho exposto, emitido do lado do material que o ocupa (norma para fora mantém-se correcta). Ex.: A[0,2]+B[0,1] → faixa [1,2] de A; A[0,3]+B[1,2] → faixas [0,1] e [2,3], **[1,2] sem parede**.
+3. **Identificação** exige alinhamento de vértices (o DCEL garante em arestas genuinamente partilhadas — ambos os anéis vêm dos mesmos vértices). **Limite documentado:** sobreposição parcial (T-junction) exige split de outline (rodada futura) — NÃO é escondida.
+
+###2. Arquitetura
+- **`sideWallBuilder.ts` refactor (comportamento byte-a-byte — R4.11/R4.12 verdes):** extraídos `prepareWallPlan` (validação completa: NaN, alcance Float32, altura, área, perímetro), `emitWallSegment` (fonte ÚNICA de winding/normal/UV) e helpers `ringMaterialRight`/`ringCumLengths`/`signedAreaXZ` — partilhados com a montagem; construtor por plano mantém o contrato.
+- **`regionAssembly.ts` (NOVO):** `assembleSideWalls(plans[]): SideWallData` — **sem mudar contratos** (devolve o tipo existente). Validação reutilizada; determinístico; planos nunca modificados; UVs com `u` do anel original (os trechos removidos avançam o parâmetro — textura das paredes que ficam na posição correcta) e `v` relativo à base do plano emissor.
+- O R4.12 permanece como documentação do limite do caminho POR PLANO (um plano não conhece vizinhos) — comentário actualizado para apontar à regra em R4.13.
+
+###3. Testes — R4.13 (`regionAssembly.test.ts`,10 its) — os6 itens do dono
+| Item | Prova |
+|---|---|
+| Identificação de arestas partilhadas | duas coladas: aresta interna AUSENTE na montagem (e PRESENTE em ambas as malhas cruas — contraste explícito regra≠sintoma) |
+| Eliminação de paredes internas | grelha2×2:4 internas ausentes; três em linha: AB e BC ausentes |
+| Preservação das exteriores | perímetro completo presente em todos os casos (inclui sonda por face) |
+| Diferenças de elevação |3 casos: [1,2] só de A · [0,1] só de A · duas faixas com [1,2] SEM parede (intersecção = material dos dois lados) — com faces na aresta interna verificadas y a y |
+| Furos/vazios/fronteiras lógicas | furo com as4 paredes preservadas; plano isolado → montagem **byte-idêntica** ao construtor (toda a fronteira para vazio mantém-se) |
+|2,3 e várias regiões |2 coladas ·3 em linha · grelha2×2 — contagens de triângulos/anéis à mão |
+**Provas comuns a todos os casos:** buffers coerentes+finitos · sem degenerados · normal≈winding · **sondas3D por face** (centroide−εn dentro do sólido; +εn fora de TODOS — inclui as faixas de elevação) · Δu==comprimento · determinismo · planos intactos · inválidas → throw (`nenhum plano`, `não finita`).
+
+###4. Limites registados (não escondidos)
+1. T-junction/sobreposição parcial → exige split de outline (futura rodada).
+2. Coincidência de sólidos = entrada inválida (o DCEL não a produz); primeira correspondência vence (determinística).
+3. Tops continuam por-região (abrangem-se sem folga na mesma elevação; reconstrução de contornos unificados = Round4.6).
+4. Matching O(n²) — escala de prova.
+5. Sem geração/erosão/adaptação por proximidade (Round4.4/4.5 — fora do âmbito).
+
+###5. Gates Round 4.3 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **112/112** (connection19 + wb20.test18 + wb20-03.test11 + integrity25 + topSurface17 + sideWall12 + **regionAssembly10**)
+- `npm run test` → **277/278,24 ficheiros** — falha única = `system3` baseline (**inalterada**)
+- `npm run build` → **913 ms, exit0**
+- Smoke: `normal`/`conflict`/`chain` `invariantes OK`, **0 erros**
+
+###6. Ficheiros alterados
+`src/wb20/sideWallBuilder.ts` (extração, byte-a-byte) · `src/wb20/regionAssembly.ts` (NOVO — regra) · `src/wb20/regionAssembly.test.ts` (NOVO — R4.13) · `src/wb20/sideWall.test.ts` (comentário R4.12) · `docs/…/03-ESTADO-E-CHECKPOINTS.md`.
+
+###7. Estado final Round 4.3
+A montagem de regiões tem agora uma **regra geométrica correcta e provada**: classificar fronteiras (externa/partilhada), suprimir só o interno, expor só o que o material mostra nas diferenças de elevação, preservar furos e fronteiras lógicas. É esta regra — não maquilhagem — que serve de fundação às próximas rondas. **NÃO iniciada:** Round4.4 (geração de novas formas). Aguarda revisão do proprietário.
