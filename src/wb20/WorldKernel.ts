@@ -27,12 +27,21 @@ import {
   type CoAuthorResult,
 } from './coAuthor';
 import { planPlatform, strataForMaterial, type PlanPlatformFailure } from './platformPlan';
+// Round 4.5: o kernel é quem DISPARA a adaptação de proximidade —
+// connection.ts importa apenas TIPOS deste ficheiro (sem ciclo runtime).
+import {
+  evaluateConnection,
+  PROPOSE_GAP_M,
+  type ConnectionDecision,
+} from './connection';
 
 /** Materiais sólidos admitidos em adaptação automática (água = edição explícita). */
 const ADAPT_CANDIDATES: MaterialId[] = ['grass', 'dirt', 'sand', 'stone'];
 import type {
+  AdaptationSummary,
   Alternative,
   CollisionShape,
+  ConnectionIntent,
   EntropyReport,
   FillConfirmation,
   FillProposal,
@@ -47,6 +56,57 @@ import type {
   Selection,
   VisualGeometry,
 } from './contracts';
+
+/* ─────────────── Round 4.5 — adaptação de proximidade ─────────────── */
+
+/** Par ligado automaticamente durante a adaptação (ponte criada). */
+export interface AdaptationExecuted {
+  aId: RegionId;
+  bId: RegionId;
+  bridgeIds: RegionId[];
+  report: OperationReport;
+}
+
+/** Par mantido separado + a regra que decidiu (transparência total). */
+export interface AdaptationKeptSeparate {
+  aId: RegionId;
+  bId: RegionId;
+  rule: string;
+  reason: string;
+}
+
+/**
+ * Resultado de `adaptNearbyConnections`: o sistema TENTOU resolver cada
+ * par próximo — executou o que as regras permitiram, guardou propostas
+ * para o designer e explicou cada separação. Nunca muta sem regra.
+ */
+export interface AdaptationReport {
+  evaluated: number;
+  executed: AdaptationExecuted[];
+  proposed: ConnectionDecision[];
+  keptSeparate: AdaptationKeptSeparate[];
+}
+
+function toAdaptationSummary(r: AdaptationReport): AdaptationSummary {
+  return {
+    evaluated: r.evaluated,
+    executedPairs: r.executed.map((e) => ({
+      aId: e.aId,
+      bId: e.bId,
+      bridgeIds: e.bridgeIds,
+    })),
+    proposed: r.proposed.map((d) => ({
+      aId: d.proposal?.aId ?? '?',
+      bId: d.proposal?.bId ?? '?',
+      label: d.proposal?.label ?? 'proposta',
+    })),
+    keptSeparate: r.keptSeparate.map((k) => ({
+      aId: k.aId,
+      bId: k.bId,
+      rule: k.rule,
+    })),
+  };
+}
 
 /** Entropia vazia para respostas NOT_FOUND (grandezas presentes, tudo a zero). */
 const EMPTY_ENTROPY: EntropyReport = {
@@ -218,6 +278,12 @@ export class WorldKernel {
   >();
   /** Propostas já consumidas — reutilizar o id → `PROPOSAL_ALREADY_CONSUMED`. */
   private readonly consumedProposals = new Set<string>();
+  /* Round 4.5 — intenção de ligação do designer por região (Q-002). */
+  private readonly connectionIntents = new Map<RegionId, ConnectionIntent>();
+  /** Propostas de conexão pendentes — só o designer as torna efetivas. */
+  private pendingConnProposals: ConnectionDecision[] = [];
+  /** Re-entrância: pontes criadas DURANTE adaptação não disparam nova adaptação. */
+  private adapting = false;
   /** Contador de mutações (diagnóstico de propostas Q-002: "o mundo mudou?"). */
   private version = 0;
 
@@ -357,6 +423,19 @@ export class WorldKernel {
       autoAdapt: true,
       owner: 'designer',
     });
+    // Round 4.5: decisão de ligação do designer fica REGISTADA no mundo.
+    this.connectionIntents.set(region.id, spec.connectionIntent ?? 'unknown');
+
+    // Round 4.5 — comportamento predefinido: peças próximas → o sistema
+    // TENTA resolver a conexão (Q-002). ANTES de calcular affected/preserved:
+    // uma ponte criada aqui parte arestas dos vizinhos e essas mudanças
+    // têm de ser honestamente reportadas como afetadas. Re-entrância: pontes
+    // criadas durante adaptação não disparam nova adaptação (`adapting`).
+    const adaptation = this.adapting
+      ? undefined
+      : toAdaptationSummary(
+          this.adaptNearbyConnections({ scopeRegionId: region.id }),
+        );
 
     // Dependências INDIRETAS: vértices da nova região pousados no interior
     // de arestas existentes dividem essas arestas com os donos, e toda a
@@ -420,6 +499,7 @@ export class WorldKernel {
         : '';
     const occupancyDesc =
       occupancy.kind === 'solid' ? occupancy.material : `vazio (${occupancy.intent}/${occupancy.fillPolicy})`;
+
     return this.finish({
       intent: 'create_region',
       ok: true,
@@ -427,8 +507,10 @@ export class WorldKernel {
       preserved: beforeIds.filter((id) => !affected.includes(id)),
       propagationStoppedAt: frontier,
       provenance: { before: versionBefore, after: this.version },
-      costMs,
-      explain: `Região "${region.id}" criada (${occupancyDesc}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0})${indirect}; ${preservedCount} regiões existentes preservadas${frontier.length > 0 ? `; fronteira de paragem: ${frontier.join(', ')}` : ''}${warn}.`,
+      // Custo final inclui a adaptação de proximidade (Round 4.5).
+      costMs: performance.now() - t0,
+      ...(adaptation && adaptation.evaluated > 0 ? { adaptation } : {}),
+      explain: `Região "${region.id}" criada (${occupancyDesc}, ${spec.ring.length} vértices, camada ${spec.layer ?? 0})${indirect}; ${preservedCount} regiões existentes preservadas${frontier.length > 0 ? `; fronteira de paragem: ${frontier.join(', ')}` : ''}${warn}${adaptation && adaptation.evaluated > 0 ? `; adaptação de proximidade: ${adaptation.executedPairs.length} ligada(s), ${adaptation.proposed.length} proposta(s), ${adaptation.keptSeparate.length} separada(s)` : ''}.`,
     });
   }
 
@@ -486,6 +568,14 @@ export class WorldKernel {
     this.authorities.delete(regionId);
     this.visuals.delete(regionId);
     this.collisions.delete(regionId);
+    // Round 4.5: intenção e propostas pendentes ligadas à região removida.
+    this.connectionIntents.delete(regionId);
+    this.pendingConnProposals = this.pendingConnProposals.filter(
+      (d) =>
+        d.proposal &&
+        d.proposal.aId !== regionId &&
+        d.proposal.bId !== regionId,
+    );
     this.version++;
 
     // Dependências INDIRETAS: os vizinhos de aresta perdem o twin partilhado
@@ -998,6 +1088,120 @@ export class WorldKernel {
       .filter((m) => m.relation === 'nearby_disconnected')
       .map((m) => ({ regionId: m.regionId, distanceMeters: m.distanceMeters }));
     return { regionId, edgeShared, vertexOnly, nearbyDisconnected };
+  }
+
+  /* ─────────── Round 4.5 — adaptação inteligente de proximidade ─────────── */
+
+  /**
+   * Intenção de ligação REGISTADA no mundo (default `unknown` = Q-002:
+   * proximidade sozinha nunca autoriza). O designer marca `requested` ou
+   * `forbidden` no `RegionSpec.connectionIntent` — a decisão sobrevive
+   * a operações e é lida por toda a avaliação.
+   */
+  connectionIntentOf(regionId: RegionId): ConnectionIntent {
+    return this.connectionIntents.get(regionId) ?? 'unknown';
+  }
+
+  /**
+   * Comportamento predefinido (Round 4.5): para cada par de peças
+   * próximas e desconectadas (raio por omissão = limiar de proposta),
+   * o sistema TENTA resolver a conexão pelas regras Q-002 — executa o
+   * que for claramente seguro, guarda propostas ambíguas para o
+   * designer e explica cada separação. Proteções (locked, vazios,
+   * intenção forbidden, camadas, espaço) são inerentes às regras.
+   *
+   * Determinístico: pares ordenados por distância e id.
+   */
+  adaptNearbyConnections(
+    options: { scopeRegionId?: RegionId; radiusMeters?: number } = {},
+  ): AdaptationReport {
+    const radius = options.radiusMeters ?? PROPOSE_GAP_M;
+    const pairs = new Map<string, { a: RegionId; b: RegionId; dist: number }>();
+    const collect = (id: RegionId): void => {
+      for (const m of this.topology.queryNearbyRegions(id, radius, {
+        includeOtherLayers: true,
+      })) {
+        if (m.relation !== 'nearby_disconnected') continue;
+        const [a, b] = id < m.regionId ? [id, m.regionId] : [m.regionId, id];
+        const key = `${a}|${b}`;
+        const prev = pairs.get(key);
+        if (!prev || m.distanceMeters < prev.dist) {
+          pairs.set(key, { a, b, dist: m.distanceMeters });
+        }
+      }
+    };
+    if (options.scopeRegionId) {
+      collect(options.scopeRegionId);
+    } else {
+      for (const { id } of this.topology.getAllRegions()) collect(id);
+    }
+    const ordered = [...pairs.values()].sort(
+      (p, q) =>
+        p.dist - q.dist ||
+        (p.a === q.a ? p.b.localeCompare(q.b) : p.a.localeCompare(q.b)),
+    );
+
+    const report: AdaptationReport = {
+      evaluated: ordered.length,
+      executed: [],
+      proposed: [],
+      keptSeparate: [],
+    };
+    this.adapting = true;
+    try {
+      for (const p of ordered) {
+        // Sem override: a intenção vem do mundo (Q-002).
+        const decision = evaluateConnection(this, p.a, p.b);
+        if (decision.outcome === 'auto_executed' && decision.executedReport?.ok) {
+          // affected do relatório da ponte inclui os vizinhos MODIFICADOS
+          // (arestas divididas) — bridgeIds = só as regiões NOVAS criadas.
+          report.executed.push({
+            aId: p.a,
+            bId: p.b,
+            bridgeIds: decision.executedReport.affected.filter(
+              (id) => id !== p.a && id !== p.b,
+            ),
+            report: decision.executedReport,
+          });
+        } else if (decision.outcome === 'propose' && decision.proposal) {
+          // Só a proposta MAIS recente do par fica pendente.
+          this.pendingConnProposals = this.pendingConnProposals.filter(
+            (d) =>
+              !(
+                d.proposal &&
+                ((d.proposal.aId === p.a && d.proposal.bId === p.b) ||
+                  (d.proposal.aId === p.b && d.proposal.bId === p.a))
+              ),
+          );
+          this.pendingConnProposals.push(decision);
+          report.proposed.push(decision);
+        } else {
+          report.keptSeparate.push({
+            aId: p.a,
+            bId: p.b,
+            rule: decision.rulesFailed[0] ?? 'unknown',
+            reason: decision.reasons.join(' | '),
+          });
+        }
+      }
+    } finally {
+      this.adapting = false;
+    }
+    return report;
+  }
+
+  /**
+   * Propostas de conexão pendentes (não executadas) cujas regiões ainda
+   * existem — a fila de decisão do designer. `confirmConnectionProposal`
+   * reavalia cada uma no momento da confirmação (Q-002).
+   */
+  pendingConnectionProposals(): ConnectionDecision[] {
+    return this.pendingConnProposals.filter(
+      (d) =>
+        d.proposal &&
+        !!this.topology.getRegion(d.proposal.aId) &&
+        !!this.topology.getRegion(d.proposal.bId),
+    );
   }
 
   /* ─────────────────── Sensores (§8.3) ─────────────────── */

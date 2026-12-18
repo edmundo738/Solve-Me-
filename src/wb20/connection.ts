@@ -19,11 +19,18 @@
  * `keep_separate` com a razão real do DCEL.
  */
 import { transitionAllowed } from './coAuthor';
-import type { MaterialId, OperationReport, Vec2XZ } from './contracts';
+import type {
+  ConnectionIntent,
+  MaterialId,
+  OperationReport,
+  Vec2XZ,
+} from './contracts';
 import type { RegionId } from '../level-builder/topology/HalfEdgeTypes';
 import type { WorldKernel } from './WorldKernel';
 
-export type ConnectionIntent = 'unknown' | 'requested' | 'forbidden';
+// Compatibilidade: o tipo passa a viver nos contratos (fonte única) —
+// os consumidores existentes continuam a importar `ConnectionIntent` daqui.
+export type { ConnectionIntent };
 export type ConnectionOutcome = 'auto_executed' | 'propose' | 'keep_separate';
 
 export interface ConnectionMetrics {
@@ -61,11 +68,39 @@ export interface ConnectionDecision {
 }
 
 /* ───────────────────────── limiares documentados ───────────────────────── */
-const AUTO_GAP_M = 1.5;
-const AUTO_DH_M = 0.3;
-const PROPOSE_GAP_M = 4.0;
-const PROPOSE_DH_M = 1.5;
+
+export const AUTO_GAP_M = 1.5;
+export const AUTO_DH_M = 0.3;
+export const PROPOSE_GAP_M = 4.0;
+export const PROPOSE_DH_M = 1.5;
 const BRIDGE_HALF_WIDTH_M = 0.5;
+/**
+ * Área mínima de uma ponte (Round 4.5): pares de arestas COLINEARES
+ * (ex.: topo de A e topo de B na mesma linha, empate de distância) geram
+ * outline degenerado — têm de saltar para o par transversal seguinte.
+ */
+const BRIDGE_MIN_AREA_M2 = 0.05;
+/** Teto de candidatos tentados por par (o DCEL julga cada um). */
+const MAX_BRIDGE_CANDIDATES = 8;
+
+/* ─────────────── intenção registada no mundo (Round 4.5) ─────────────── */
+
+/**
+ * Intenção do par lida do mundo (Q-002): `forbidden` de qualquer lado
+ * vence; `requested` só quando AMBAS as peças foram marcadas; caso
+ * contrário `unknown` → mantidas separadas (desconhecer não autoriza).
+ */
+function recordedPairIntent(
+  kernel: WorldKernel,
+  aId: RegionId,
+  bId: RegionId,
+): ConnectionIntent {
+  const ia = kernel.connectionIntentOf(aId);
+  const ib = kernel.connectionIntentOf(bId);
+  if (ia === 'forbidden' || ib === 'forbidden') return 'forbidden';
+  if (ia === 'requested' && ib === 'requested') return 'requested';
+  return 'unknown';
+}
 
 /* ───────────────────────── geometria auxiliar ───────────────────────── */
 
@@ -128,38 +163,86 @@ export function nearestBetweenRings(
   return best;
 }
 
-/** Offset de um ponto para dentro de um segmento, com folga de segurança. */
+/**
+ * Offset de um ponto para dentro de um segmento, com folga de segurança.
+ *
+ * Round 4.5 (correção): com formas RADIAIS o contacto mais próximo é
+ * frequentemente vértice-a-vértice — a projeção caía na PONTA da aresta e
+ * `dp/dq≈0` rejeitava tudo (40/40 candidatas a falharem). Agora a âncora
+ * ESCORREGA para o sub-interior da aresta (clamp com folga) e os cantos
+ * da ponte ficam sempre Sobre o segmento, ≥0.05 das pontas. Caso paralelo
+ * clássico (projeção já interior) produz EXATAMENTE o mesmo resultado
+ * de antes — os testes Q-002 existentes não mudam.
+ */
 function offsetAlong(
   p: Vec2XZ,
   s: Vec2XZ,
   e: Vec2XZ,
 ): [Vec2XZ, Vec2XZ] | null {
   const len = Math.hypot(e.x - s.x, e.z - s.z);
-  if (len < 0.2) return null;
   const ux = (e.x - s.x) / len;
   const uz = (e.z - s.z) / len;
-  const dp = Math.hypot(p.x - s.x, p.z - s.z);
-  const dq = Math.hypot(p.x - e.x, p.z - e.z);
-  const half = Math.min(BRIDGE_HALF_WIDTH_M, dp * 0.8, dq * 0.8);
-  if (half < 0.05) return null;
+  const half = Math.min(BRIDGE_HALF_WIDTH_M, len * 0.4);
+  const margin = half + 0.05;
+  if (len <= margin * 2) return null; // aresta demasiado p/ hospedar a ponte
+  // parâmetro da projeção de p, escorregado para o interior [margin, len-margin]
+  let t = (p.x - s.x) * ux + (p.z - s.z) * uz;
+  t = Math.max(margin, Math.min(len - margin, t));
+  const ax = s.x + ux * t;
+  const az = s.z + uz * t;
   return [
-    { x: p.x + ux * half, z: p.z + uz * half },
-    { x: p.x - ux * half, z: p.z - uz * half },
+    { x: ax + ux * half, z: az + uz * half },
+    { x: ax - ux * half, z: az - uz * half },
   ];
 }
 
 /**
- * Outline da ponte:4 pontos EXATAMENTE sobre as arestas mais próximas dos
- * dois anéis (o DCEL divide essas arestas em vez de criar T-junction).
+ * Outlines candidatos da ponte (Round 4.5):4 pontos EXATAMENTE sobre
+ * pares de arestas dos dois anéis (o DCEL divide essas arestas em vez de
+ * criar T-junction), ordenados por distância do par.
+ *
+ * NÃO pré-julgamos cortes contra as peças com geometria própria (ruído
+ * de ponto flutuante rejeitava contactos legítimos): o DCEL — a
+ * AUTORIDADE — recusa o que colidir e a avaliação tenta o candidato
+ * seguinte. Só a geometria degenerada (área ~0, ex. pares colineares
+ * topo-topo) é filtrada de antemão.
  */
-function bridgeOutline(
+/**
+ * Corte REAL ao meio dos segmentos (parâmetros normalizados fora da
+ * zona de extremidade): contactos/arranhões nas pontas são o propósito
+ * da ponte (cantos sobre as arestas), mas um outline que atravessa o
+ * INTERIOR de A ou B a meia distância recorta a peça — rejeitado aqui
+ * para a proposta; o DCEL continua a ser o veto final da execução.
+ */
+function outlineCutsShapes(
+  outline: Vec2XZ[],
   ringA: Vec2XZ[],
   ringB: Vec2XZ[],
-): Vec2XZ[] | null {
-  // pares de segmentos por ordem de distância; o primeiro que produzir um
-  // outline válido vence (o par mais próximo pode ser um canto sem folga
-  // para a largura da ponte — ex.: arestas viradas ao fundo emparelhadas
-  // empatadas com as arestas que se encaram).
+): boolean {
+  const EPS = 0.01; //1% de cada segmento: fora = extremidade = contacto
+  const cuts = (shape: Vec2XZ[]): boolean => {
+    for (const [p1, p2] of segmentsOf(outline)) {
+      for (const [q1, q2] of segmentsOf(shape)) {
+        const rx = p2.x - p1.x;
+        const rz = p2.z - p1.z;
+        const sx = q2.x - q1.x;
+        const sz = q2.z - q1.z;
+        const denom = rx * sz - rz * sx;
+        if (Math.abs(denom) < 1e-12) continue; // paralelas/colineares
+        const qpx = q1.x - p1.x;
+        const qpz = q1.z - p1.z;
+        const t = (qpx * sz - qpz * sx) / denom; // ao longo do outline
+        // Cramer em [r | −s]: u = −cross(r, qp)/cross(r,s)
+        const u = -(rx * qpz - rz * qpx) / denom; // ao longo da aresta
+        if (t > EPS && t < 1 - EPS && u > EPS && u < 1 - EPS) return true;
+      }
+    }
+    return false;
+  };
+  return cuts(ringA) || cuts(ringB);
+}
+
+function bridgeOutlines(ringA: Vec2XZ[], ringB: Vec2XZ[]): Vec2XZ[][] {
   const candidates: Array<{
     s1: [Vec2XZ, Vec2XZ];
     s2: [Vec2XZ, Vec2XZ];
@@ -172,6 +255,7 @@ function bridgeOutline(
   }
   candidates.sort((p, q) => p.dist - q.dist);
 
+  const outlines: Vec2XZ[][] = [];
   for (const cand of candidates) {
     const [a1, a2] = cand.s1;
     const [b1, b2] = cand.s2;
@@ -180,18 +264,26 @@ function bridgeOutline(
     const onB = projectOnSegment(near.p1, b1, b2).point;
     const pairA = offsetAlong(onA, a1, a2);
     const pairB = offsetAlong(onB, b1, b2);
-    if (pairA && pairB) {
-      // As direções das duas arestas podem ser opostas (anel A e anel B
-      // percorridos em sentidos diferentes) → uma das ordens dá bowtie.
-      // Escolher a de MAIOR área assinada: o laço auto-cancele para ~0.
-      const opt1 = [pairA[0], pairA[1], pairB[1], pairB[0]];
-      const opt2 = [pairA[0], pairA[1], pairB[0], pairB[1]];
-      const area1 = Math.abs(ringSignedArea(opt1));
-      const area2 = Math.abs(ringSignedArea(opt2));
-      return area1 >= area2 ? opt1 : opt2;
-    }
+    if (!pairA || !pairB) continue;
+    // As direções das duas arestas podem ser opostas (anel A e anel B
+    // percorridos em sentidos diferentes) → uma das ordens dá bowtie.
+    // Escolher a de MAIOR área assinada: o laço auto-cancele para ~0.
+    const opt1 = [pairA[0], pairA[1], pairB[1], pairB[0]];
+    const opt2 = [pairA[0], pairA[1], pairB[0], pairB[1]];
+    const area1 = Math.abs(ringSignedArea(opt1));
+    const area2 = Math.abs(ringSignedArea(opt2));
+    const outline = area1 >= area2 ? opt1 : opt2;
+    const area = Math.max(area1, area2);
+    // Par colinear (empate topo-topo etc.) não atravessa nada — degrau
+    // zero que o DCEL recusaria com DEGENERATE_AREA. Filtrado já aqui.
+    if (area < BRIDGE_MIN_AREA_M2) continue;
+    // Outline que recorta o interior de A ou B a meia distância não serve
+    // (a proposta não pode depender de tentativa-e-erro do DCEL).
+    if (outlineCutsShapes(outline, ringA, ringB)) continue;
+    outlines.push(outline);
+    if (outlines.length >= MAX_BRIDGE_CANDIDATES) break;
   }
-  return null;
+  return outlines;
 }
 
 function ringSignedArea(ring: Vec2XZ[]): number {
@@ -282,11 +374,13 @@ export function evaluateConnection(
   kernel: WorldKernel,
   aId: RegionId,
   bId: RegionId,
-  intent: ConnectionIntent = 'unknown',
+  /** Override explícito (cenários/testes); omitido → intenção registada no mundo. */
+  intent?: ConnectionIntent,
 ): ConnectionDecision {
   const reasons: string[] = [];
   const rulesPassed: string[] = [];
   const rulesFailed: string[] = [];
+  const effIntent: ConnectionIntent = intent ?? recordedPairIntent(kernel, aId, bId);
 
   const regA = kernel.topology.getRegion(aId);
   const regB = kernel.topology.getRegion(bId);
@@ -302,7 +396,7 @@ export function evaluateConnection(
         materials: '?',
         aLocked: false,
         bLocked: false,
-        intent,
+        intent: effIntent,
       },
       explain: 'Estruturas mantidas separadas: referência inválida.',
     };
@@ -315,16 +409,19 @@ export function evaluateConnection(
   const dh = Math.abs(regA.elevation.topY - regB.elevation.topY);
   const logA = kernel.getLogical(aId);
   const logB = kernel.getLogical(bId);
-  const matA = logA?.material ?? 'grass';
-  const matB = logB?.material ?? 'stone';
+  // Round 4.5: material vem SEM default — vazio não finge ser sólido
+  // (a regra `not_solid` abaixo decide; ver também os `?? 'grass'` que
+  // escondiam a ausência de ocupação).
+  const matA = logA?.material;
+  const matB = logB?.material;
 
   const metrics: ConnectionMetrics = {
     gapMeters: Math.round(gap * 1000) / 1000,
     heightDeltaMeters: Math.round(dh * 1000) / 1000,
-    materials: `${matA} ↔ ${matB}`,
+    materials: `${matA ?? '∅'} ↔ ${matB ?? '∅'}`,
     aLocked: regA.locked,
     bLocked: regB.locked,
-    intent,
+    intent: effIntent,
   };
 
   const finish = (
@@ -343,13 +440,13 @@ export function evaluateConnection(
       rulesPassed,
       rulesFailed,
       metrics,
-      explain: `${headline} · gap=${metrics.gapMeters} m · Δh=${metrics.heightDeltaMeters} m · materiais=${metrics.materials} · intenção=${intent}. Motivos: ${reasons.join(' | ')}`,
+      explain: `${headline} · gap=${metrics.gapMeters} m · Δh=${metrics.heightDeltaMeters} m · materiais=${metrics.materials} · intenção=${effIntent}. Motivos: ${reasons.join(' | ')}`,
       ...extra,
     };
   };
 
   /*1 · intenção do designer (autoridade máxima) */
-  if (intent === 'forbidden') {
+  if (effIntent === 'forbidden') {
     reasons.push('Designer proibiu a ligação (intenção=forbidden)');
     rulesFailed.push('designer_intent');
     return finish('keep_separate');
@@ -358,7 +455,7 @@ export function evaluateConnection(
 
   /*1b · informação insuficiente → SEPARADAS (decisão Q-002 do proprietário):
      desconhecer a intenção do designer NÃO é autorização. */
-  if (intent === 'unknown') {
+  if (effIntent === 'unknown') {
     reasons.push(
       'Intenção do designer desconhecida — informação insuficiente; Q-002: estruturas mantidas separadas (desconhecer não autoriza)',
     );
@@ -379,6 +476,28 @@ export function evaluateConnection(
     return finish('keep_separate');
   }
   rulesPassed.push('not_locked');
+
+  /*2b · identidade de camada (Round 4.3.1 — a MESMA regra da montagem de
+     paredes: coincidência XZ nunca é ligação entre camadas diferentes). */
+  if (regA.layer !== regB.layer) {
+    reasons.push(
+      `Camadas diferentes (A=${regA.layer}, B=${regB.layer}) — ligação estrutural só dentro da mesma camada`,
+    );
+    rulesFailed.push('layer_match');
+    return finish('keep_separate');
+  }
+  rulesPassed.push('layer_match');
+
+  /*2c · sólidos apenas: ponte estrutural não liga a vazios (Round 4.5 —
+     o material já NÃO recebe default; ausência de ocupação é decisão). */
+  if (!matA || !matB) {
+    reasons.push(
+      'Uma das peças não tem ocupação sólida (vazio) — ligação estrutural não se aplica a vazios',
+    );
+    rulesFailed.push('not_solid');
+    return finish('keep_separate');
+  }
+  rulesPassed.push('not_solid');
 
   /*3 · distância */
   if (gap > PROPOSE_GAP_M) {
@@ -407,9 +526,12 @@ export function evaluateConnection(
   }
   rulesPassed.push('material_transition');
 
-  /*5b · geometria da ponte (necessária ao espaço e à execução) */
-  const outline = bridgeOutline(ringA, ringB);
-  if (!outline) {
+  /*5b · geometria da ponte: VÁRIOS candidatos (Round 4.5) — o DCEL
+     (autoridade) recusa os que colidirem e a avaliação tenta o seguinte;
+     desistir no primeiro rejeitado era o bug que fazia `bridge_geometry`
+     em formas radiais com contacto vértice-a-vértice. */
+  const outlines = bridgeOutlines(ringA, ringB);
+  if (outlines.length === 0) {
     reasons.push('Geometria das extremidades não permite outline de ponte');
     rulesFailed.push('bridge_geometry');
     return finish('keep_separate');
@@ -418,10 +540,19 @@ export function evaluateConnection(
   /*5c · espaço disponível INDEPENDENTE do DCEL: pegada + faixa de altura */
   const bridgeBaseY = Math.max(regA.elevation.baseY, regB.elevation.baseY);
   const bridgeTopY = Math.min(regA.elevation.topY, regB.elevation.topY);
-  const occupant = spaceOccupant(kernel, aId, bId, outline, bridgeBaseY, bridgeTopY);
-  if (occupant) {
+  const freeOutlines: Vec2XZ[][] = []; // um outline = um anel de4 pontos
+  let occupant: RegionId | null = null;
+  for (const candidate of outlines) {
+    const occ = spaceOccupant(kernel, aId, bId, candidate, bridgeBaseY, bridgeTopY);
+    if (occ) {
+      occupant = occ;
+      continue;
+    }
+    freeOutlines.push(candidate);
+  }
+  if (freeOutlines.length === 0) {
     reasons.push(
-      `Espaço ocupado por "${occupant}" na pegada+altura da ponte — disponibilidade não comprovada (sensor independente do DCEL)`,
+      `Espaço ocupado por "${occupant}" na pegada+altura de TODOS os candidatos de ponte — disponibilidade não comprovada (sensor independente do DCEL)`,
     );
     rulesFailed.push('space_available');
     return finish('keep_separate');
@@ -430,30 +561,42 @@ export function evaluateConnection(
 
   /*6 · claramente válida e baixo risco → execução automática (DCEL = veto final) */
   if (gap <= AUTO_GAP_M && dh <= AUTO_DH_M) {
-    const res = kernel.createRegion({
-      ring: outline,
-      material: pickBridgeMaterial(matA, matB),
-      semanticFamily: 'connection',
-      layer: regA.layer,
-      baseY: bridgeBaseY,
-      topY: bridgeTopY,
-      seed: kernel.seed,
-    });
-    if (res.ok) {
+    let executed: OperationReport | null = null;
+    let lastDcelReason = '';
+    for (const candidate of freeOutlines) {
+      const res = kernel.createRegion({
+        ring: candidate,
+        material: pickBridgeMaterial(matA, matB),
+        semanticFamily: 'connection',
+        layer: regA.layer,
+        baseY: bridgeBaseY,
+        topY: bridgeTopY,
+        seed: kernel.seed,
+      });
+      if (res.ok) {
+        executed = res;
+        break;
+      }
+      lastDcelReason = res.reason ?? 'falha';
+    }
+    if (executed) {
       rulesPassed.push('dcel_accepts_bridge');
       reasons.push(
         `Todas as regras satisfeitas (gap ${metrics.gapMeters}≤${AUTO_GAP_M}, Δh ${metrics.heightDeltaMeters}≤${AUTO_DH_M}, espaço livre) e o DCEL aceitou a ponte`,
       );
-      return finish('auto_executed', { executedReport: res });
+      return finish('auto_executed', { executedReport: executed });
     }
-    // O algoritmo encontrou uma solução geometricamente possível, mas o
-    // DCEL recusou → estruturalmente inválida → NÃO executar.
+    // Todos os candidatos geometricamente plausíveis passaram o sensor de
+    // espaço, mas o DCEL recusou todos → estruturalmente inválida.
     rulesFailed.push('dcel_rejects_bridge');
-    reasons.push(`Ponte geometricamente possível, mas o DCEL recusou (${res.reason ?? 'falha'}) — estruturalmente inválida`);
+    reasons.push(
+      `Pontes geometricamente possíveis, mas o DCEL recusou todos os candidatos (${lastDcelReason || 'falha'}) — estruturalmente inválida`,
+    );
     return finish('keep_separate');
   }
 
   /*7 · plausível mas ambígua → PROPOSTA (nunca efetiva sozinha) */
+  const outline = freeOutlines[0];
   const ambiguous: string[] = [];
   if (gap > AUTO_GAP_M) ambiguous.push(`gap ${metrics.gapMeters} m acima do limiar automático`);
   if (dh > AUTO_DH_M) ambiguous.push(`Δh ${metrics.heightDeltaMeters} m acima do limiar automático`);
@@ -465,7 +608,7 @@ export function evaluateConnection(
       label: dh > AUTO_DH_M ? 'Extensão adaptativa (degrau)' : 'Ponte rasa',
       aId,
       bId,
-      intent,
+      intent: effIntent,
       worldVersion: kernel.worldVersion,
     },
   });

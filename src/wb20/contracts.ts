@@ -63,6 +63,14 @@ export interface RegionAuthority {
  * {kind:'void'} (ou `protectedVoid:true` → vazio intencional proibido).
  * `material` + vazio no mesmo spec = erro de spec, nunca material fictício.
  */
+/**
+ * Intenção de ligação do DESIGNER com peças próximas (Q-002 · Round 4.5).
+ * `unknown` = informação insuficiente → mantidas separadas (desconhecer
+ * nunca autoriza); `requested` = o designer quer ligação quando as regras
+ * permitirem; `forbidden` = proibido — vence qualquer métrica favorável.
+ */
+export type ConnectionIntent = 'unknown' | 'requested' | 'forbidden';
+
 export interface RegionSpec {
   ring: Vec2XZ[];
   holes?: Vec2XZ[][];
@@ -77,6 +85,12 @@ export interface RegionSpec {
   locked?: boolean;
   protectedVoid?: boolean;
   seed?: number;
+  /**
+   * Round 4.5 — decisão explícita do designer sobre ligações a peças
+   * próximas; registada no mundo para sobreviver a operações. Default
+   * `unknown` (Q-002: proximidade sozinha nunca autoriza ligação).
+   */
+  connectionIntent?: ConnectionIntent;
 }
 
 /** Seleção de face / aresta / vértice (objetos selecionáveis da nova arquitetura). */
@@ -322,5 +336,24 @@ export interface OperationReport {
   entropyBefore?: EntropyReport;
   entropyAfter?: EntropyReport;
   alternatives?: readonly Alternative[];
+  /**
+   * Round 4.5 — comportamento predefinido: após criar uma região, o
+   * sistema TENTA resolver ligações com peças próximas (Q-002). Resumo
+   * da adaptação: pares avaliados, ligados automaticamente, propostas
+   * pendentes (não executadas) e mantidas separadas com a regra que
+   * decidiu. Nunca altera `affected`/`preserved` da criação em si.
+   */
+  adaptation?: AdaptationSummary;
   explain: string;
+}
+
+/** Resumo da adaptação automática de proximidade (Round 4.5). */
+export interface AdaptationSummary {
+  evaluated: number;
+  /** Pares ligados automaticamente (pontes criadas — ids das regiões). */
+  executedPairs: Array<{ aId: RegionId; bId: RegionId; bridgeIds: RegionId[] }>;
+  /** Propostas pendentes para decisão do designer (NÃO executadas). */
+  proposed: Array<{ aId: RegionId; bId: RegionId; label: string }>;
+  /** Mantidas separadas + regra responsável (transparência total). */
+  keptSeparate: Array<{ aId: RegionId; bId: RegionId; rule: string }>;
 }
