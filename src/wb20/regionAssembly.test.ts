@@ -17,17 +17,18 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { PlatformPlan, Vec2XZ } from './contracts';
-import { assembleSideWalls } from './regionAssembly';
+import { assembleSideWalls, type AssemblyOptions } from './regionAssembly';
 import { buildSideWalls } from './sideWallBuilder';
 
 function makePlan(
   outer: Vec2XZ[],
   holes: Vec2XZ[][] = [],
   elevation: { baseY: number; topY: number } = { baseY: 0, topY: 1 },
+  id: { regionId?: string; layer?: number } = {},
 ): PlatformPlan {
   return {
-    regionId: 'reg_asm',
-    layer: 0,
+    regionId: id.regionId ?? 'reg_asm',
+    layer: id.layer ?? 0,
     elevation,
     material: 'grass',
     shapeKind: 'quad',
@@ -65,16 +66,13 @@ function inPoly(p: { x: number; z: number }, ring: readonly Vec2XZ[]): boolean {
 }
 
 /** Ponto3D dentro de ALGUM sólido do conjunto (pegada − furos × elevação). */
-function inSolid(
-  p: { x: number; y: number; z: number },
-  plans: readonly PlatformPlan[],
-): boolean {
-  return plans.some(
-    (plan) =>
-      p.y >= plan.elevation.baseY &&
-      p.y <= plan.elevation.topY &&
-      inPoly(p, plan.outerRing) &&
-      plan.holes.every((h) => !inPoly(p, h)),
+/** Ponto3D dentro do sólido de UM plano (pegada − furos × elevação). */
+function inSolid(p: { x: number; y: number; z: number }, plan: PlatformPlan): boolean {
+  return (
+    p.y >= plan.elevation.baseY &&
+    p.y <= plan.elevation.topY &&
+    inPoly(p, plan.outerRing) &&
+    plan.holes.every((h) => !inPoly(p, h))
   );
 }
 
@@ -133,6 +131,7 @@ function assertAssembly(
   label: string,
   expectedTris: number,
   expectedRingCount: number,
+  options?: AssemblyOptions,
 ): void {
   const before = plans.map((p) => structuredClone(p));
 
@@ -169,23 +168,22 @@ function assertAssembly(
     expect(dot, `${label}: normal≈winding`).toBeGreaterThan(0.999);
     expect(Math.abs(f.n.y), `${label}: normal horizontal`).toBeLessThan(1e-6);
 
-    // (e) SONDAS3D: centroide−εn = material; centroide+εn = ar/vazio
+    // (e) SONDAS3D com TESTEMUNHA = plano EMISSOR: material imediatamente
+    // atrás (centroide−εn ∈ P) e nenhum material PRÓPRIO à frente
+    // (centroide+εn ∉ P). Em camadas sobrepostas ou fronteira lógica
+    // mantida (veto), o "para fora" é face a outro sólido — por isso a
+    // testemunha é o plano que emitiu, não a união de todos. Para as
+    // fronteiras externas (R4.13) o resultado é equivalente à união.
     const cen = {
       x: (f.p[0].x + f.p[1].x + f.p[2].x) / 3,
       y: (f.p[0].y + f.p[1].y + f.p[2].y) / 3,
       z: (f.p[0].z + f.p[1].z + f.p[2].z) / 3,
     };
     const eps = 1e-3;
-    const inside = inSolid(
-      { x: cen.x - f.n.x * eps, y: cen.y, z: cen.z - f.n.z * eps },
-      plans,
-    );
-    const outside = inSolid(
-      { x: cen.x + f.n.x * eps, y: cen.y, z: cen.z + f.n.z * eps },
-      plans,
-    );
-    expect(inside, `${label}: sonda inward = material`).toBe(true);
-    expect(outside, `${label}: sonda outward = fora do sólido`).toBe(false);
+    const pIn = { x: cen.x - f.n.x * eps, y: cen.y, z: cen.z - f.n.z * eps };
+    const pOut = { x: cen.x + f.n.x * eps, y: cen.y, z: cen.z + f.n.z * eps };
+    const witness = plans.some((plan) => inSolid(pIn, plan) && !inSolid(pOut, plan));
+    expect(witness, `${label}: sonda com testemunha emissor`).toBe(true);
 
     // (f) Δu == comprimento no par de vértices de mesmo y
     for (let i = 0; i < 3; i++) {
@@ -202,7 +200,7 @@ function assertAssembly(
   }
 
   // (g) determinismo + planos não alterados
-  const again = assembleSideWalls(plans);
+  const again = assembleSideWalls(plans, options);
   expect(again, `${label}: determinismo`).toEqual(w);
   expect(plans.map((p) => structuredClone(p)), `${label}: planos intactos`).toEqual(before);
 }
@@ -402,5 +400,104 @@ describe('R4.13 · Montagem — furos e fronteiras lógicas preservados', () => 
     expect(() => assembleSideWalls([bad])).toThrow(/não finita/);
     const good = makePlan(quad(0, 0, 4, 4));
     expect(() => assembleSideWalls([good, bad])).toThrow(/não finita/);
+  });
+});
+
+/* ─────────── R4.14 · MICRO-ROUND 4.3.1 — integridade entre camadas ───────────
+ * Revisão do dono: a coincidência geométrica em XZ NÃO prova ligação
+ * topológica. Estruturas suspensas em CAMADAS DCEL diferentes podem ter
+ * contornos coincidentes sem serem vizinhas — as paredes têm de ficar.
+ * Regra: mesmo `layer` E (opcional) oráculo `isAdjacent` do DCEL.
+ */
+describe('R4.14 · Montagem — identidade lógica (camadas) vs coincidência XZ', () => {
+  const shared = edgeKey({ x: 4, z: 0 }, { x: 4, z: 4 });
+
+  it('mesma camada + aresta partilhada → parede interna suprimida', () => {
+    const A = makePlan(quad(0, 0, 4, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_a', layer: 0 });
+    const B = makePlan(quad(4, 0, 8, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_b', layer: 0 });
+    const w = assembleSideWalls([A, B]);
+    assertAssembly([A, B], w, 'mesma camada', 12, 2);
+    expect(topEdgeKeys(w).has(shared), 'interna suprimida').toBe(false);
+  });
+
+  it('camadas DIFERENTES + XZ coincidentes → paredes preservadas', () => {
+    const A = makePlan(quad(0, 0, 4, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_a', layer: 0 });
+    const B = makePlan(quad(4, 0, 8, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_b', layer: 1 });
+    const w = assembleSideWalls([A, B]);
+    // AMBAS emitem a aresta:4+4 segmentos →16 triângulos (nada suprimido)
+    assertAssembly([A, B], w, 'camadas distintas', 16, 2);
+    expect(topEdgeKeys(w).has(shared), 'parede da camada0 preservada').toBe(true);
+    // e as duas faces na aresta (uma por lado) têm normais opostas
+    const facesOnShared = readFaces(w).filter((f) => {
+      for (let i = 0; i < 3; i++) {
+        for (let j = i + 1; j < 3; j++) {
+          if (edgeKey(f.p[i], f.p[j]) === shared) return true;
+        }
+      }
+      return false;
+    });
+    expect(facesOnShared.length, 'dois lados com parede').toBe(4); //2 por lado
+    const nx = facesOnShared.map((f) => f.n.x);
+    expect(nx.some((v) => v > 0.99), 'lado +x').toBe(true);
+    expect(nx.some((v) => v < -0.99), 'lado −x').toBe(true);
+  });
+
+  it('camadas DIFERENTES + intervalos VERTICALMENTE sobrepostos → paredes preservadas', () => {
+    // A[0,2] e B[1,3] em camadas distintas: sem o portão de camada, a
+    // diferença simétrica cortaria A a [0,1] (ERRADO — B não é vizinha)
+    const A = makePlan(quad(0, 0, 4, 4), [], { baseY: 0, topY: 2 }, { regionId: 'reg_a', layer: 0 });
+    const B = makePlan(quad(4, 0, 8, 4), [], { baseY: 1, topY: 3 }, { regionId: 'reg_b', layer: 2 });
+    const w = assembleSideWalls([A, B]);
+    assertAssembly([A, B], w, 'sobreposição entre camadas', 16, 2);
+    expect(topEdgeKeys(w).has(shared)).toBe(true);
+    // A mantém a parede COMPLETA [0,2] na aresta (não [0,1])
+    const ysOnShared = new Set<number>();
+    for (const f of readFaces(w)) {
+      for (let i = 0; i < 3; i++) {
+        for (let j = i + 1; j < 3; j++) {
+          if (edgeKey(f.p[i], f.p[j]) === shared) {
+            ysOnShared.add(f.p[i].y);
+            ysOnShared.add(f.p[j].y);
+          }
+        }
+      }
+    }
+    // A emite [0,2] e B emite [1,3] — AMBAS as paredes completas na
+    // aresta (sem o portão de camada, A ficaria só com [0,1])
+    expect([...ysOnShared].sort((a, b) => a - b), 'paredes de A{0,1,2} e B{1,2,3}')
+      .toEqual([0, 1, 2, 3]);
+  });
+
+  it('camadas DIFERENTES + intervalos SEPARADOS → paredes preservadas', () => {
+    const A = makePlan(quad(0, 0, 4, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_a', layer: 0 });
+    const B = makePlan(quad(4, 0, 8, 4), [], { baseY: 3, topY: 4 }, { regionId: 'reg_b', layer: 1 });
+    const w = assembleSideWalls([A, B]);
+    assertAssembly([A, B], w, 'camadas separadas', 16, 2);
+    expect(topEdgeKeys(w).has(shared)).toBe(true);
+  });
+
+  it('oráculo de adjacência DCEL: consultado EXPLICITAMENTE sem duplicar autoridade', () => {
+    const A = makePlan(quad(0, 0, 4, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_a', layer: 0 });
+    const B = makePlan(quad(4, 0, 8, 4), [], { baseY: 0, topY: 1 }, { regionId: 'reg_b', layer: 0 });
+
+    // DCEL diz que NÃO são vizinhas (mesma camada, XZ coincide) → preserva
+    const vetoed = assembleSideWalls([A, B], {
+      isAdjacent: (x, y) => !(x === 'reg_a' && y === 'reg_b') && !(x === 'reg_b' && y === 'reg_a'),
+    });
+    const vetoOpts: AssemblyOptions = {
+      isAdjacent: (x, y) => !(x === 'reg_a' && y === 'reg_b') && !(x === 'reg_b' && y === 'reg_a'),
+    };
+    assertAssembly([A, B], vetoed, 'oráculo veto', 16, 2, vetoOpts);
+    expect(topEdgeKeys(vetoed).has(shared), 'veto DCEL preserva parede').toBe(true);
+
+    // DCEL confirma vizinhança → suprime (comportamento da R4.13)
+    const confirmed = assembleSideWalls([A, B], {
+      isAdjacent: (x, y) => (x === 'reg_a' && y === 'reg_b') || (x === 'reg_b' && y === 'reg_a'),
+    });
+    const confirmOpts: AssemblyOptions = {
+      isAdjacent: (x, y) => (x === 'reg_a' && y === 'reg_b') || (x === 'reg_b' && y === 'reg_a'),
+    };
+    assertAssembly([A, B], confirmed, 'oráculo confirma', 12, 2, confirmOpts);
+    expect(topEdgeKeys(confirmed).has(shared)).toBe(false);
   });
 });
