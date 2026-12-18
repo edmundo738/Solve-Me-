@@ -12,6 +12,10 @@
 import puppeteer from 'puppeteer-core';
 import chromium from '@sparticuz/chromium';
 
+// Libs do Chromium extraídas em /tmp/al2023: definir sempre, senão o binário
+// arranca sem elas (a extração só define a env na PRIMEIRA vez).
+process.env.LD_LIBRARY_PATH ??= '/tmp/al2023/lib';
+
 const port = process.argv[2] ?? '3001';
 const out = 'docs/world-builder/wb20/evidence';
 

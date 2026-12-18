@@ -23,12 +23,13 @@ const ROUNDS: RoundRow[] = [
   { id: '4.4', name: 'Geração de novas formas', status: 'done', note: 'contornos novos a partir de parâmetros (mulberry32 + rejeição)' },
   { id: '4.5', name: 'Adaptação inteligente', status: 'done', note: 'peças próximas → auto/ponte/proposta; bloqueios preservados' },
   { id: '4.6', name: 'Construção de estruturas maiores', status: 'done', note: 'contorno reconstruído, transições Δh, superfícies coerentes' },
-  { id: '4.7', name: 'Validação visual e interação', status: 'current', note: 'ESTA PÁGINA + Editor & Tester: colocar, editar, remover, bloquear, ver consequências' },
-  { id: 'slice', name: 'Vertical Slice (parte jogável)', status: 'todo', note: 'personagem, colisões, edição e novo teste no mundo' },
+  { id: '4.7', name: 'Validação visual e interação', status: 'done', note: 'Página + Editor & Tester3D:12 verificações vivas,4 abas, propostas' },
+  { id: 'slice', name: 'Vertical Slice (parte jogável)', status: 'current', note: 'JOGÁVEL: física+colisões testadas (23 testes),9 critérios ao vivo, edição+reteste' },
 ];
 
 const LINKS: Array<{ href: string; label: string; desc: string }> = [
-  { href: '?wb20=editor', label: 'ABRIR EDITOR & TESTER', desc: '3D interativo · colocar, editar, remover, bloquear · propostas · verificações ao vivo' },
+  { href: '?wb20=slice', label: '▶ JOGAR O SLICE (novo)', desc: 'vertical slice jogável · WASD+espaço · física real ·9 critérios ao vivo' },
+  { href: '?wb20=editor',  label: 'ABRIR EDITOR & TESTER', desc: '3D interativo · colocar, editar, remover, bloquear · propostas · verificações ao vivo' },
   { href: '?wb20=game', label: 'JOGO (Moldes)', desc: 'o jogo completo — testar por lá também' },
   { href: '?wb20=1&mesh=gen-connect-chain', label: 'Preview de malha · estrutura', desc: 'cadeia de3 formas + contorno reconstruído (captura wb20-22)' },
   { href: '?wb20=1', label: 'Visualizador de topologia', desc: 'cenários DCEL, relações, sensores (WB20-02)' },

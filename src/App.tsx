@@ -8,6 +8,7 @@ import { Wb20Viewer } from './wb20/Wb20Viewer';
 import { Wb20MeshPreview } from './wb20/Wb20MeshPreview';
 import { Wb20TestPortal } from './wb20/Wb20TestPortal';
 import { Wb20EditorTester } from './wb20/Wb20EditorTester';
+import Wb20Slice from './wb20/Wb20Slice';
 import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
@@ -67,6 +68,7 @@ export default function App() {
     }
     if (wb20 === 'test') return <Wb20TestPortal />;
     if (wb20 === 'editor') return <Wb20EditorTester />;
+    if (wb20 === 'slice') return <Wb20Slice />;
     if (wb20 === 'game') return <GameApp />;
     if (wb20 === '1') {
       const mesh = params.get('mesh');
