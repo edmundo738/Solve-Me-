@@ -6,6 +6,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Wb20Viewer } from './wb20/Wb20Viewer';
 import { Wb20MeshPreview } from './wb20/Wb20MeshPreview';
+import { Wb20TestPortal } from './wb20/Wb20TestPortal';
+import { Wb20EditorTester } from './wb20/Wb20EditorTester';
 import { DevBuilderStudio } from './components/DevBuilderStudio';
 import { DevMenu } from './components/DevMenu';
 import { GameHud } from './components/GameHud';
@@ -45,10 +47,28 @@ const INITIAL_HUD: GameHudState = {
  * aplicação real, sob os contratos da arquitura principal, sem tocar no
  * editor. `/?wb20=1[&scenario=…]` → instrumento; resto → jogo inalterado.
  */
+/**
+ * Gate WB20 (Q-001) + Round 4.7 — roteamento do preview:
+ *   `/` (raiz sem parâmetros) → PÁGINA DE TESTES (portal);
+ *   `/?wb20=test`            → mesmo portal;
+ *   `/?wb20=editor`          → EDITOR & TESTER3D;
+ *   `/?wb20=game`            → jogo (Moldes) inalterado;
+ *   `/?wb20=1[&mesh=…]`      → instrumentos existentes (viewer/malha);
+ *   outros parâmetros (?room, ?debug, ?editor=1, …) → jogo como antes.
+ */
 export default function App() {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('wb20') === '1') {
+    const wb20 = params.get('wb20');
+    if (wb20 === null) {
+      // Raiz LIMPA = página de testes (pedido do proprietário). Parâmetros
+      // de jogo continuam a abrir o jogo — nada é prender.
+      return [...params.keys()].length === 0 ? <Wb20TestPortal /> : <GameApp />;
+    }
+    if (wb20 === 'test') return <Wb20TestPortal />;
+    if (wb20 === 'editor') return <Wb20EditorTester />;
+    if (wb20 === 'game') return <GameApp />;
+    if (wb20 === '1') {
       const mesh = params.get('mesh');
       // Round 4.2: preview3D das paredes (malha real dos construtores);
       // sem `mesh` → visualizador de topologia como até agora.
@@ -57,7 +77,6 @@ export default function App() {
   }
   return <GameApp />;
 }
-
 function GameApp() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
