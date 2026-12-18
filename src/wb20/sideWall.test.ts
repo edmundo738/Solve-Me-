@@ -580,10 +580,11 @@ describe('R4.11 · Paredes laterais — adversariais (E)', () => {
  *
  * Duas regiões vizinhas são malhadas INDEPENDENTEMENTE: cada plano extrude
  * a SUA aresta partilhada → duas paredes coincidentes, costas com costas.
- * Este teste DETETA e PROVA a duplicação no estado atual. NÃO a corrige —
- * a costura é o trabalho da Round 4.3 (conexões geométricas). Quando essa
- * costura existir, ESTE TESTE MUDA para exigir UMA única parede na aresta
- * partilhada (passa a falhar aqui de propósito, sinal de progresso).
+ * Este teste DETETA e PROVA a duplicação do caminho POR PLANO. A CORRECÇÃO
+ * (Round4.3) vive na montagem: `assembleSideWalls` classifica fronteiras
+ * e suprime as internas — a regra é provada em `regionAssembly.test.ts`
+ * (R4.13). Este teste mantém-se como documentação do limite do construtor
+ * isolado: não esconde, expõe.
  */
 describe('R4.12 · Limite conhecido: paredes duplicadas em aresta partilhada', () => {
   function topEdgeNormals(w: ReturnType<typeof buildSideWalls>): Map<
@@ -642,7 +643,9 @@ describe('R4.12 · Limite conhecido: paredes duplicadas em aresta partilhada', (
     expect(nA.nx, 'A para +x').toBeCloseTo(1, 5);
     expect(nB.nx, 'B para −x').toBeCloseTo(-1, 5);
 
-    // LIMITACESSÃO REGISTADA: continuidade entre peças NÃO está resolvida;
-    // Round4.3 (conexões geométricas) terá de costurar — ver checkpoint.
+    // LIMITAÇÃO REGISTADA: o caminho POR PLANO continua a duplicar (é o
+    // contrato dele — um plano não conhece os vizinhos). Quem aplica a
+    // regra geométrica é a montagem `assembleSideWalls` (R4.13), que
+    // suprime a aresta interna acima.
   });
 });
