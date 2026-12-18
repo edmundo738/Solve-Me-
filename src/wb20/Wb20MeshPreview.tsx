@@ -175,6 +175,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
   const [shapeId, setShapeId] = useState(
     MESH_SHAPES.some((s) => s.id === initialShape) ? (initialShape as string) : 'irregular',
   );
+  const [webglError, setWebglError] = useState<string | null>(null);
   const mountRef = React.useRef<HTMLDivElement | null>(null);
   const shape = useMemo(() => MESH_SHAPES.find((s) => s.id === shapeId)!, [shapeId]);
 
@@ -182,15 +183,20 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
     const mount = mountRef.current;
     if (!mount) return;
     window.__wb20ready = false;
+    setWebglError(null);
 
     const width = mount.clientWidth || 960;
     const height = mount.clientHeight || 620;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    } catch {
-      // sem WebGL no ambiente: prontidão honesta com falha explícita
-      window.__wb20mesh = JSON.stringify({ shape: shapeId, error: 'sem WebGL' });
+    } catch (err) {
+      // Round 4.2.1: falha COMPREENSÍVEL em vez de ecrã preto — o
+      // utilizador vê o que falhou e porque é que os testes continuam
+      // válidos; os scripts de captura detetam `__wb20mesh.error`.
+      const detail = err instanceof Error ? err.message : String(err);
+      setWebglError(detail);
+      window.__wb20mesh = JSON.stringify({ shape: shapeId, error: detail });
       window.__wb20ready = true;
       return;
     }
@@ -282,6 +288,36 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
         style={{ position: 'absolute', inset: 0 }}
         data-testid="mesh-preview-mount"
       />
+      {webglError && (
+        <div
+          data-testid="webgl-error"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            maxWidth: 520,
+            background: '#241c14',
+            border: '2px solid #c84b31',
+            padding: '18px 22px',
+            fontFamily: 'ui-monospace, monospace',
+            lineHeight: 1.5,
+          }}
+        >
+          <div style={{ color: '#c84b31', fontWeight: 700, marginBottom: 8 }}>
+            WebGL indisponível — preview3D não pôde ser criado
+          </div>
+          <div style={{ fontSize: 13, color: '#e8dcc8' }}>
+            Este ambiente não forneceu um contexto WebGL
+            <span style={{ color: '#a89880' }}> ({webglError})</span>. A validação
+            visual das paredes NÃO foi executada aqui.
+          </div>
+          <div style={{ fontSize: 13, color: '#a89880', marginTop: 8 }}>
+            Os testes geométricos (`sideWall.test.ts`) não dependem de WebGL e
+            continuam válidos — corra-os para verificar a geometria.
+          </div>
+        </div>
+      )}
       <div
         style={{
           position: 'absolute',
