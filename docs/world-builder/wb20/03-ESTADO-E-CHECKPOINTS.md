@@ -873,4 +873,88 @@ A Round4.3 resolveu a **montagem das paredes laterais**, não a construção de 
 `src/wb20/regionAssembly.ts` (portões de camada + `AssemblyOptions`, removido acumulado morto) · `src/wb20/regionAssembly.test.ts` (makePlan com `layer`/`regionId`, R4.14, sonda com testemunha) · `docs/…/03-ESTADO-E-CHECKPOINTS.md`.
 
 ###7. Estado final Micro-Round 4.3.1
-**A montagem respeita a identidade topológica das regiões, não apenas a coincidência das coordenadas.** Contratos intactos; sem geração/erosão/adaptação/superfícies. Encerra a Round4.3. **Próxima (sequência do dono): Round4.4 — geração de novas formas** — sair dos polígonos escritos manualmente e demonstrar contornos NOVOS produzidos pelas regras (não mais uma demonstração de formas conhecidas). **Não iniciada — aguarda autorização.**
+**A montagem respeita a identidade topológica das regiões, não apenas a coincidência das coordenadas.** Contratos intactos; sem geração/erosão/adaptação/superfícies. Encerra a Round4.3. **Próxima (sequência do dono): Round4.4 — geração de novas formas** — sair dos polígonos escritos manualmente e demonstrar contornos NOVOS produzidos pelas regras (não mais uma demonstração de formas conhecidas). ~~Não iniciada — aguarda autorização.~~ → **AUTORIZADA e CONCLUÍDA (abaixo).**
+
+---
+
+## ROUND 4.4 — Geração de novas formas (condições → o sistema propõe) · CONCLUÍDA
+
+> Dono (2026-12-11): *"Quero que o sistema comece a aprender a criá-las
+> através das regras que estamos a desenvolvendo"* — fora dos polígonos
+> escritos à mão. **Executada, testada, demonstrada visualmente** e
+> publicada (`arena/fb6ce274-solve-me`).
+
+###1. Implementação
+- **`src/wb20/shapeGenerator.ts` (NOVO)** — `generateOutline(seed, params)`:
+  polígono radial DETERMINÍSTICO (mulberry32) com ângulos jitterados,
+  raios com jitter, **sectores de concavidade** (raios recuados →
+  reentrâncias) e **assimetria** (modulação cos do raio). Restrições:
+  `radiusMin/Max`, `vertexCountMin/Max`, `radiusJitter`, `angleJitter`,
+  `concavity`, `asymmetry`, `minEdgeMeters`, `minAngleRad`, `maxAttempts`.
+  Cada candidato: validação total (finitude, aresta/ângulo mínimos,
+  simplicidade via `hasSelfIntersection` — **exportada** de
+  `triangulation.ts`, mudança de1 palavra, fonte única) → falhas
+  `INVALID_PARAMS`/`NO_VALID_SHAPE` EXPLÍCITAS com `explain`.
+- **Integração pelo caminho real (contratos intactos)** — anel gerado →
+  `WorldKernel.createRegion` (DCEL valida; sobreposição → `OVERLAP_CONFLICT`
+  com estado preservado) → `planPlatform` → `buildTopSurface` +
+  `buildSideWalls` → `assembleSideWalls`. O gerador não toca no mundo —
+  gera geometria; a autoridade topológica decide.
+- **Preview** — `?wb20=1&mesh=gen&seed=N` (botão "6 · Gerada"): HUD com
+  seed/vértices/rejeitados/área/parâmetros/valid=SIM; recusa aparece como
+  caixa honesta (nada construído). `capture-wb20-mesh.mjs` +4 entradas.
+
+###2. Testes — `shapeGenerator.test.ts` **16/16**
+Determinismo byte-a-byte · seeds distintas → formas distintas ·
+parâmetros respeitados (intervalo de vértices, arestas, ângulos, CCW) ·
+controle (jitters→0 = regular EXATO) · concavidade → ≥5/50 seeds com
+vértice reflexo · `INVALID_PARAMS` (10 casos) · `NO_VALID_SHAPE` explícito
+(sem hang) · **adversarial**:6 configs ×30 seeds com validador
+INDEPENDENTE (próprio crossing-check, não reutiliza o do módulo) ·
+pipeline gerar→DCEL→plano→construtores→montagem · **veto do DCEL** em
+sobreposição (anel anterior byte-identico,1 região) · **preservação**:
+vazio protegido (`protectedVoid`) + sólidos existentes intactos após
+criação de forma gerada.
+
+###3. Bug encontrado e corrigido (ETAPA C)
+`ringViolations` media `prev` com `(i+1+n)%n` (= **próximo**!) → todo o
+ângulo0 → **tudo** rejeitado (14 testes vermelhos). Corrigido para
+`(i+n-1)%n`. Ajustes de teste: `gen2` do caso montagem nascia sobre
+`gen1` (deslocado40m); célula "muitos vértices" com `minEdge0.35`
+compatível com a circunferência (n24-40 em r3-7).
+
+###4. Evidência visual REAL (ETAPA D — executada, não afirmada)
+`evidence/wb20-15..18-mesh-gen-{7,42,1337,2026}.png` —4 hashes de imagem
+DISTINTOS,4 formas distintas: **5/9/6/8 vértices**, áreas
+**39.8/46.0/61.2/41.9 m²**, contadores `topTris`3/7/4/6 ·
+`sideTris`10/18/12/16 (=2×arestas ✓) · `ringCount`1 · não-fundo12–18%
+(threshold5%) · **`pageerrors: none`** · HUD visível em cada PNG.
+Capturas wb20-10..14 re-executadas: **mesmos contadores** da Round4.2.
+
+###5. Gates (executados)
+`tsc0` · wb20 **133/133** (117+16) · full **298/299** (única falha =
+system3 baseline pré-existente, intocada) · build **967ms** · smoke3/3 ·
+capturas **9/9**.
+
+###6. Ficheiros
+`shapeGenerator.ts` (NOVO) · `shapeGenerator.test.ts` (NOVO) ·
+`triangulation.ts` (export de `hasSelfIntersection`) ·
+`Wb20MeshPreview.tsx` (modo gen + HUD) · `tools/capture-wb20-mesh.mjs`
+(+4 seeds) · `evidence/wb20-15..18` (+refresh de10..14) · `docs/03`.
+
+###7. Limitações honestas (para a próxima ronda)
+Gerador **poligonal radial**: reentrâncias por recorte de raios (não há
+formas orgânicas nem furos gerados — furos continuam manuais); sem
+garantia de colocalização/ligação entre formas (candidato natural a
+Round4.5: colocação + ligação topológica com DCEL); `NO_VALID_SHAPE` é
+possível com restrições extremas (contrato: recusa explícita); controlo
+por parâmetros é via API/testes (HUD lê seed do URL; sem sliders).
+
+###8. Estado final Round4.4
+**Formas novas REAIS produzidas por restrições+seed, validadas,
+vetadas quando inválidas, colocadas pela autoridade topológica e
+demonstradas visualmente.** Critério do dono cumprido: saímos dos
+polígonos escritos à mão. **Próximo passo (sequência do dono):
+Round4.5** — provavelmente colocação/ligação das formas geradas
+(candidato: ligação topológica entre plataformas geradas) — aguarda
+autorização.
