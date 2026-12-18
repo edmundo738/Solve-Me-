@@ -21,6 +21,11 @@ const SHAPES = [
   ['hole', 'wb20-12-mesh-hole'],
   ['multi-hole', 'wb20-13-mesh-multi-hole'],
   ['heights', 'wb20-14-mesh-heights'],
+  // Round 4.4 — formas GERADAS (seed no URL; id injetado cru → `mesh=gen&seed=N`)
+  ['gen&seed=7', 'wb20-15-mesh-gen-7'],
+  ['gen&seed=42', 'wb20-16-mesh-gen-42'],
+  ['gen&seed=1337', 'wb20-17-mesh-gen-1337'],
+  ['gen&seed=2026', 'wb20-18-mesh-gen-2026'],
 ];
 
 const browser = await puppeteer.launch({
@@ -75,8 +80,11 @@ for (const [id, file] of SHAPES) {
   }
 
   await page.screenshot({ path: `${out}/${file}.png` });
+  const genTag = info.gen
+    ? ` gen{seed=${info.gen.seed},vértices=${info.gen.vertexCount},rejeitados=${info.gen.rejected},área=${info.gen.areaSqMeters.toFixed(1)}}`
+    : '';
   console.log(
-    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%`,
+    `capturado ${file}: topTris=${info.topTris} sideTris=${info.sideTris} ringCount=${info.ringCount} não-fundo=${(nonBg * 100).toFixed(1)}%${genTag}`,
   );
 }
 

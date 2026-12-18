@@ -11,6 +11,11 @@
  * côncava, com furo, com múltiplos furos, diferentes alturas/espessuras.
  * Render estático (determinístico para capturas).
  *
+ * Round 4.4: modo `?wb20=1&mesh=gen&seed=N` — o contorno é GERADO
+ * (`generateOutline` + seed) e colocado no mundo pelo DCEL real
+ * (`createRegion` → `planPlatform`); o HUD mostra seed, parâmetros,
+ * contagem de vértices e validação. Nada é pré-escrito.
+ *
  * Prontidão: `window.__wb20ready === true` + `window.__wb20mesh`
  * (JSON: shape, contagens de triângulos e de anéis).
  */
@@ -19,6 +24,8 @@ import * as THREE from 'three';
 import type { PlatformPlan, Vec2XZ } from './contracts';
 import { buildTopSurface } from './topSurfaceBuilder';
 import { buildSideWalls } from './sideWallBuilder';
+import { generateOutline, type ShapeParams } from './shapeGenerator';
+import { WorldKernel } from './WorldKernel';
 
 declare global {
   interface Window {
@@ -113,6 +120,57 @@ interface MeshShape {
   items: { plan: PlatformPlan; dx: number; dz: number }[];
 }
 
+/* ─────────────── Round 4.4: modo GERADO (seed do URL) ─────────────── */
+
+const GEN_PARAMS: ShapeParams = {
+  radiusMin: 3,
+  radiusMax: 7,
+  vertexCountMin: 5,
+  vertexCountMax: 11,
+  radiusJitter: 0.7,
+  angleJitter: 0.35,
+  concavity: 0.6,
+  asymmetry: 0.7,
+  minEdgeMeters: 0.8,
+  minAngleRad: 0.35,
+  maxAttempts: 40,
+};
+
+interface GenInfo {
+  seed: number;
+  vertexCount: number;
+  rejected: number;
+  areaSqMeters: number;
+}
+
+/** Geração real: seed → `generateOutline` → DCEL (`createRegion`) → plano. */
+function buildGenShape(seed: number):
+  | { items: { plan: PlatformPlan; dx: number; dz: number }[]; info: GenInfo }
+  | { error: string } {
+  const gen = generateOutline(seed, GEN_PARAMS);
+  if (!gen.ok) return { error: `${gen.reason}: ${gen.explain}` };
+  const k = new WorldKernel({ seed: 1 });
+  const created = k.createRegion({ ring: gen.ring, material: 'grass' });
+  if (!created.ok) return { error: `DCEL vetou a forma gerada: ${created.explain}` };
+  const plan = k.planPlatform(created.affected[0]);
+  if ('ok' in plan) return { error: `planPlatform: ${plan.reason}` };
+  return {
+    items: [{ plan, dx: 0, dz: 0 }],
+    info: {
+      seed,
+      vertexCount: gen.vertexCount,
+      rejected: gen.rejected,
+      areaSqMeters: plan.areaSqMeters,
+    },
+  };
+}
+
+function readGenSeed(): number {
+  const raw = new URLSearchParams(window.location.search).get('seed');
+  const n = raw === null ? 7 : Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : 7;
+}
+
 const MESH_SHAPES: MeshShape[] = [
   {
     id: 'irregular',
@@ -173,17 +231,44 @@ function toGeometry(data: {
 
 export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
   const [shapeId, setShapeId] = useState(
-    MESH_SHAPES.some((s) => s.id === initialShape) ? (initialShape as string) : 'irregular',
+    initialShape === 'gen' ||
+      MESH_SHAPES.some((s) => s.id === initialShape)
+      ? (initialShape as string)
+      : 'irregular',
   );
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [genInfo, setGenInfo] = useState<GenInfo | null>(null);
+  const [genSeed] = useState(readGenSeed);
   const mountRef = React.useRef<HTMLDivElement | null>(null);
-  const shape = useMemo(() => MESH_SHAPES.find((s) => s.id === shapeId)!, [shapeId]);
+  const shape = useMemo(() => MESH_SHAPES.find((s) => s.id === shapeId), [shapeId]);
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
     window.__wb20ready = false;
     setWebglError(null);
+    setGenError(null);
+    setGenInfo(null);
+
+    // Round 4.4: modo gerado — GERO antes de criar o renderer; se a
+    // geração falhar, a falha aparece honestamente no HUD (sem cena).
+    let items: { plan: PlatformPlan; dx: number; dz: number }[];
+    let gen: GenInfo | null = null;
+    if (shapeId === 'gen') {
+      const built = buildGenShape(genSeed);
+      if ('error' in built) {
+        setGenError(built.error);
+        window.__wb20mesh = JSON.stringify({ shape: 'gen', seed: genSeed, error: built.error });
+        window.__wb20ready = true;
+        return;
+      }
+      items = built.items;
+      gen = built.info;
+      setGenInfo(built.info);
+    } else {
+      items = shape?.items ?? [];
+    }
 
     const width = mount.clientWidth || 960;
     const height = mount.clientHeight || 620;
@@ -232,7 +317,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
     let topTris = 0;
     let sideTris = 0;
     let ringCount = 0;
-    for (const item of shape.items) {
+    for (const item of items) {
       const p = shifted(item.plan, item.dx, item.dz);
       const top = buildTopSurface(p);
       const sides = buildSideWalls(p);
@@ -266,6 +351,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       sideTris,
       ringCount,
       webgl: true,
+      ...(gen ? { gen } : {}),
     });
     const raf = requestAnimationFrame(() => {
       window.__wb20ready = true;
@@ -279,7 +365,7 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
       renderer.dispose();
       if (renderer.domElement.parentNode === mount) mount.removeChild(renderer.domElement);
     };
-  }, [shapeId, shape]);
+  }, [shapeId, shape, genSeed]);
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#14100d', color: '#e8dcc8' }}>
@@ -350,7 +436,76 @@ export function Wb20MeshPreview({ initialShape }: { initialShape?: string }) {
             {s.label}
           </button>
         ))}
+        <button
+          onClick={() => setShapeId('gen')}
+          style={{
+            background: shapeId === 'gen' ? '#c84b31' : '#241c14',
+            color: '#e8dcc8',
+            border: '1px solid #5a4636',
+            padding: '6px 10px',
+            fontFamily: 'inherit',
+            fontWeight: shapeId === 'gen' ? 700 : 400,
+            cursor: 'pointer',
+            textAlign: 'left',
+          }}
+        >
+          6 · Gerada (seed do URL — Round 4.4)
+        </button>
       </div>
+      {genError && (
+        <div
+          data-testid="gen-error"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            maxWidth: 560,
+            background: '#241c14',
+            border: '2px solid #c84b31',
+            padding: '18px 22px',
+            fontFamily: 'ui-monospace, monospace',
+            lineHeight: 1.5,
+          }}
+        >
+          <div style={{ color: '#c84b31', fontWeight: 700, marginBottom: 8 }}>
+            Geração recusada (Round 4.4) — nada foi construído
+          </div>
+          <div style={{ fontSize: 13, color: '#e8dcc8' }}>{genError}</div>
+        </div>
+      )}
+      {genInfo && shapeId === 'gen' && (
+        <div
+          data-testid="gen-hud"
+          style={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            background: '#241c14ee',
+            border: '1px solid #5a4636',
+            padding: '10px 14px',
+            fontFamily: 'ui-monospace, monospace',
+            fontSize: 12,
+            lineHeight: 1.7,
+            color: '#e8dcc8',
+            maxWidth: 340,
+          }}
+        >
+          <div style={{ color: '#7fc96b', fontWeight: 700 }}>
+            FORMA GERADA · valid=SIM
+          </div>
+          <div>seed: {genInfo.seed} · vértices: {genInfo.vertexCount} · rejeitados: {genInfo.rejected}</div>
+          <div>área: {genInfo.areaSqMeters.toFixed(2)} m² · DCEL: createRegion → planPlatform</div>
+          <div style={{ color: '#a89880' }}>
+            params: n{GEN_PARAMS.vertexCountMin}-{GEN_PARAMS.vertexCountMax} · r{GEN_PARAMS.radiusMin}-{GEN_PARAMS.radiusMax}m ·
+            jitter {GEN_PARAMS.radiusJitter}/{GEN_PARAMS.angleJitter} · conc {GEN_PARAMS.concavity} ·
+            asym {GEN_PARAMS.asymmetry} · minEdge {GEN_PARAMS.minEdgeMeters} · minAngle {GEN_PARAMS.minAngleRad}
+          </div>
+          <div style={{ color: '#a89880' }}>
+            mesma seed+params → mesmo anel (determinístico)
+          </div>
+        </div>
+      )}
       <div
         style={{
           position: 'absolute',
