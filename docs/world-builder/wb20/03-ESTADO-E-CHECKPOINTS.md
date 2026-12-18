@@ -825,3 +825,52 @@ Cada segmento de fronteira de cada anel de cada plano sólido é classificado pe
 
 ###7. Estado final Round 4.3
 A montagem de regiões tem agora uma **regra geométrica correcta e provada**: classificar fronteiras (externa/partilhada), suprimir só o interno, expor só o que o material mostra nas diferenças de elevação, preservar furos e fronteiras lógicas. É esta regra — não maquilhagem — que serve de fundação às próximas rondas. **NÃO iniciada:** Round4.4 (geração de novas formas). Aguarda revisão do proprietário.
+
+---
+
+## CHECKPOINT WB20-03 · MICRO-ROUND 4.3.1 — INTEGRIDADE DAS RELAÇÕES ENTRE CAMADAS
+
+**Data:** 2026-12-12 · **Base:** `726f8fe` (4.3 revisada pelo dono: "bem encaminhada, não aprovada definitivamente") · **Âmbito:** só a lacuna de identidade lógica na classificação de fronteiras.
+
+###1. A lacuna (revisão do dono, confirmada no código)
+`assembleSideWalls()` casava fronteiras **só por coincidência geométrica em XZ** — `isReversedMatch` sem olhar para `PlatformPlan.layer`. Duas estruturas suspensas em **camadas DCEL diferentes** com contornos coincidentes em XZ (e intervalos verticais sobrepostos) teriam paredes **ilegitimamente suprimidas**: *a coincidência geométrica não prova ligação topológica.*
+
+###2. Correção — identidade lógica ANTES da coincidência
+Regra de casamento agora exige **duas portas** (nenhuma alteração de contratos — `PlatformPlan.layer` e `regionId` já existem; `SideWallData` inalterado):
+1. **`planS.layer === planT.layer`** — camadas DCEL distintas NUNCA casam (identidade mínima, sempre aplicada);
+2. **`options.isAdjacent?(regionIdA, regionIdB)`** — oráculo opcional de adjacência: o DCEL continua a **AUTORIDADE**; a montagem não importa o kernel nem duplica topologia — quando o chamador tem o DCEL, consulta-o **explicitamente** (item4 do pedido: verificado — a arquitetura consegue, sem mudar contratos, via `AssemblyOptions`).
+
+Sem oráculo → a igualdade de `layer` (proveniência DCEL já presente no plano) é a identidade mínima. Com oráculo → `false` impede a supressão mesmo com XZ coincidente e mesma camada.
+
+###3. Testes obrigatórios (R4.14 —5 its) + nota de sonda
+| Caso (do dono) | Resultado |
+|---|---|
+| mesma camada + aresta partilhada | parede interna **suprimida** (12 triângulos) |
+| camadas DIFERENTES + XZ coincidentes | paredes **preservadas** (16 triângulos, aresta nos DOIS lados com normais opostas +x/−x) |
+| camadas DIFERENTES + intervalos VERTICALMENTE sobrepostos (A[0,2], B[1,3]) | paredes **preservadas** — A mantém y{0,1,2} completos (sem o portão, A ficaria só [0,1]) e B y{1,2,3} |
+| camadas DIFERENTES + intervalos SEPARADOS | paredes **preservadas** (16 triângulos) |
+| oráculo DCEL | veto → preserva (16) · confirma → suprime (12) — consulta explícita provada nos DOIS sentidos |
+**Regressão:** os10 testes R4.13 + todos os anteriores verdes.
+**Ajuste de sonda honesto:** a sonda3D passou de "para fora da união" a **"testemunha = plano emissor"** (material atrás ∈ P, material próprio à frente ∉ P) — porque com camadas sobrepostas ou fronteira lógica mantida (veto), o "para fora" é legitimamente face a outro sólido. Para fronteiras externas (R4.13) o comportamento é equivalente. Contagens, chaves de aresta e y-a-y continuam a prova estrita de presença/ausência.
+
+###4. Limitações registadas pelo dono (mantidas, não resolvidas aqui)
+| Questão | Estado |
+|---|---|
+| Arestas com subdivisões diferentes (T-junction) | **Não suportadas** (futuro split de outline) |
+| União das superfícies superiores | **Continua por região** (Round4.6) |
+| Transições geométricas entre peças | **Não implementadas** (Round4.6) |
+A Round4.3 resolveu a **montagem das paredes laterais**, não a construção de uma superfície unificada.
+
+###5. Gates Micro-Round 4.3.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **117/117** (connection19 + wb20.test18 + wb20-03.test11 + integrity25 + topSurface17 + sideWall12 + regionAssembly **15**)
+- `npm run test` → **282/283,24 ficheiros** — falha única = `system3` baseline (**inalterada**)
+- `npm run build` → **957 ms, exit0**
+- Smoke: `normal`/`conflict`/`chain` `invariantes OK`, **0 erros**
+- Nota do dono reconhecida: os gates acima são execução DO AGENTE; a revisão do proprietário é estática e independente.
+
+###6. Ficheiros alterados
+`src/wb20/regionAssembly.ts` (portões de camada + `AssemblyOptions`, removido acumulado morto) · `src/wb20/regionAssembly.test.ts` (makePlan com `layer`/`regionId`, R4.14, sonda com testemunha) · `docs/…/03-ESTADO-E-CHECKPOINTS.md`.
+
+###7. Estado final Micro-Round 4.3.1
+**A montagem respeita a identidade topológica das regiões, não apenas a coincidência das coordenadas.** Contratos intactos; sem geração/erosão/adaptação/superfícies. Encerra a Round4.3. **Próxima (sequência do dono): Round4.4 — geração de novas formas** — sair dos polígonos escritos manualmente e demonstrar contornos NOVOS produzidos pelas regras (não mais uma demonstração de formas conhecidas). **Não iniciada — aguarda autorização.**
