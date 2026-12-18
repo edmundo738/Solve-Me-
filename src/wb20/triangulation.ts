@@ -138,7 +138,7 @@ function pointOnSegment(p: Vec2XZ, a: Vec2XZ, b: Vec2XZ): boolean {
  * cruza-se ou toca-se? (Polígonos auto-intersectados com área assinada
  * NÃO nula passam pela validação de área — têm de ser apanhados aqui.)
  */
-function hasSelfIntersection(ring: readonly Vec2XZ[]): boolean {
+export function hasSelfIntersection(ring: readonly Vec2XZ[]): boolean {
   const n = ring.length;
   for (let i = 0; i < n; i++) {
     const a1 = ring[i];
