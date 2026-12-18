@@ -716,3 +716,46 @@ Ear Clipping intocado · `TriangulationResult` intocado · `PlatformPlan` intoca
 
 ###8. Estado final Round 4.2
 **A plataforma tem agora volume lateral correto**: paredes que seguem os contornos reais (convexos, côncavos, reentrâncias, furos, alturas variadas), orientação matematicamente provada, UVs contínuas, geometria determinística e separação geometria-visual/ocupação-lógica preservada (nenhum byte do `PlatformPlan` ou DCEL tocado). Aguarda revisão do proprietário. **Round4.3 (estratos) NÃO iniciada.**
+
+---
+
+## CHECKPOINT WB20-03 · ROUND 4.2.1 — ROBUSTEZ E INTEGRIDADE (paredes)
+
+**Data:** 2026-12-12 · **Base:** `21930a9` (auditoria conceptual publicada) · **Âmbito:** as duas correções de robustez do4.2 + testes que identificam o limite das paredes duplicadas + documentação honesta dos limites. **Sem alterações de arquitetura.**
+
+**Nota de sequência (proprietário):** a sequência do projeto foi SUBSTITuíDA — estratos saem do calendário imediato; após o fecho do4.2 vem **4.3 Conexões geométricas** (ver `05-ROTEIRO-VERTICAL-SLICE.md`). O marco de engenharia passa a ser a **vertical slice jogável**.
+
+###1. Correções de robustez
+| Problema (do proprietário) | Correção |
+|---|---|
+| **Alturas inválidas**: `Infinity > x` é verdade — a comparação `topY > baseY` deixava passar `topY=Infinity`/`baseY=−Infinity` (NaN já era apanhado de raspão) | `sideWallBuilder.ts`: **finitude ANTES da comparação** — `!Number.isFinite(topY) \|\| !Number.isFinite(baseY)` → throw `elevação não finita (topY=…, baseY=…)`. |
+| **Erros de WebGL**: ecrã preto sem explicação | `Wb20MeshPreview.tsx`: painel VISÍVEL `data-testid="webgl-error"` — "WebGL indisponível — preview3D não pôde ser criado", com o detalhe do erro, aviso de que a validação visual NÃO foi executada e nota de que os testes geométricos não dependem de WebGL. `__wb20mesh.error` continua exposto para os scripts de captura falharem explicitamente. |
+
+###2. Teste que IDENTIFICA as paredes duplicadas (R4.12, `sideWall.test.ts`)
+"Dois quadros colados partilham a aresta x=4": prova que **AMBAS as malhas extrudem a aresta partilhada** e que as normais são **opostas (dot < −0.99, +x vs −x)** — duas paredes costas-costas onde uma estrutura unida não deveria tê-las.
+- O teste **deteta e documenta** o limite — **NÃO o corrige** (a costura é Round4.3).
+- Comentário no teste: quando a costura existir, ESTE TESTE MUDA para exigir UMA única parede (falhará de propósito, sinal de progresso).
+- **Continuidade entre peças continua NÃO demonstrada** — registado como limite, não fingido como resolvido.
+
+###3. Gates Round 4.2.1 (re-executados; sem CI no repo)
+- `npx tsc --noEmit` → **exit0,0 erros**
+- `npx vitest run src/wb20/` → **102/102** (connection19 + wb20.test18 + wb20-03.test11 + integrity25 + topSurface17 + **sideWall12**)
+- `npm run test` → **267/268,23 ficheiros** — falha única = `system3` baseline (**inalterada**:266/267 → +1 teste desta round de ambos os lados)
+- `npm run build` → **980 ms, exit0**
+- Smoke: `normal`/`conflict`/`chain` `invariantes OK`, **0 erros**
+- **Prova do caminho de falha WebGL** (script puppeteer com `getContext` webgl forçado a `null`): painel visível com texto completo, `__wb20mesh={"…","error":"THREE.WebGLRenderer: Error creating WebGL context."}`, **0 pageerrors**, `__wb20ready` dispara (capturas detetam o erro em vez de pendurarem)
+- Capturas normais re-executadas: **5/5** com contagens e frações de pixels idênticas às da Round4.2
+
+###4. Limites da construção de paredes (documentados, não escondidos)
+1. **Paredes duplicadas em aresta partilhada** — montagem multi-região independente (detetado por R4.12; correção = Round4.3).
+2. **Continuidade entre peças NÃO demonstrada** — não há costura de malha nem transições (Round4.3/4.6).
+3. O construtor **não valida a topologia do plano** (pertence à validação existente) — só o estrutural impossível.
+4. Normais planas por segmento (cantos duros, decisão); costura de `v` na origem do anel.
+5. Preview exige WebGL — sem contexto, falha VISÍVEL e honesta (não silenciosa).
+6. Sem overhang/estratos/underside/colisão (fora da sequência atual).
+
+###5. Ficheiros alterados
+`src/wb20/sideWallBuilder.ts` (finitude) · `src/wb20/sideWall.test.ts` (elevações não finitas + R4.12) · `src/wb20/Wb20MeshPreview.tsx` (painel de erro) · `docs/…/05-ROTEIRO-VERTICAL-SLICE.md` (NOVO — sequência e marco) · `docs/…/03-ESTADO-E-CHECKPOINTS.md` (checkpoint).
+
+###6. Estado final Round 4.2.1
+Robustez fechada: elevações não finitas rejeitadas com throw explícito; preview falha de forma compreensível; o limite das paredes duplicadas está **testado e registado** como limite conhecido (Round4.3 é que o resolve). **Agenda:** revisão do4.2+4.2.1 → **Round4.3 Conexões geométricas** →4.4 geração →4.5 adaptação →4.6 estruturas →4.7 validação3D → vertical slice jogável.
